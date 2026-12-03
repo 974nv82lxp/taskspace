@@ -1348,6 +1348,247 @@ if (
     }
 
     // ---------------------------------------------------------
+    // ---------------------------------------------------------
+    // Market overview
+    // ---------------------------------------------------------
+
+    const marketOverviewGrid = byId("market-overview-grid");
+    const marketOverviewStatus = byId("market-overview-status");
+    const marketOverviewMeta = byId("market-overview-meta");
+    const marketOverviewRefreshButton = byId("market-overview-refresh");
+
+    let marketOverviewLoading = false;
+    let marketOverviewHasData = false;
+
+    function marketOverviewEscape(value) {
+        return String(value ?? "").replace(/[&<>"']/g, character => ({
+            "&": "&amp;",
+            "<": "&lt;",
+            ">": "&gt;",
+            '"': "&quot;",
+            "'": "&#39;"
+        })[character]);
+    }
+
+    function marketOverviewPrice(value, currency) {
+        if (typeof value !== "number" || !Number.isFinite(value)) {
+            return "Unavailable";
+        }
+
+        try {
+            return new Intl.NumberFormat(undefined, {
+                style: "currency",
+                currency: currency || "USD",
+                maximumFractionDigits: 2
+            }).format(value);
+        } catch {
+            return `${formatNumber(value, 2)} ${currency || ""}`.trim();
+        }
+    }
+
+    function marketOverviewChange(value, currency, isPercent = false) {
+        if (typeof value !== "number" || !Number.isFinite(value)) {
+            return "Unavailable";
+        }
+
+        const sign = value > 0 ? "+" : "";
+
+        if (isPercent) {
+            return `${sign}${formatNumber(value, 2)}%`;
+        }
+
+        return `${sign}${marketOverviewPrice(value, currency)}`;
+    }
+
+    function marketOverviewMarketState(index) {
+        const state = String(index.marketState || "").toUpperCase();
+        const quoteSource = String(index.quoteSource || "").toLowerCase();
+        const delayedByMinutes = Number(index.delayedByMinutes);
+
+        const isDelayed =
+            (Number.isFinite(delayedByMinutes) && delayedByMinutes > 0) ||
+            quoteSource.includes("delayed");
+
+        if (state === "REGULAR") {
+            if (isDelayed) {
+                return Number.isFinite(delayedByMinutes) && delayedByMinutes > 0
+                    ? `Delayed ${delayedByMinutes} min`
+                    : "Delayed quote";
+            }
+
+            return "Market open";
+        }
+
+        if (state === "PRE" || state === "PREPRE") {
+            return isDelayed ? "Pre-market · delayed" : "Pre-market";
+        }
+
+        if (state === "POST" || state === "POSTPOST") {
+            return isDelayed ? "After-hours · delayed" : "After-hours";
+        }
+
+        if (state === "CLOSED") {
+            return "Market closed";
+        }
+
+        return isDelayed ? "Latest delayed quote" : "Latest quote";
+    }
+
+    function renderMarketOverview(data) {
+        if (!marketOverviewGrid) {
+            return;
+        }
+
+        const indices = Array.isArray(data.indices) ? data.indices : [];
+
+        if (indices.length === 0) {
+            throw new Error("No market index data was returned.");
+        }
+
+        marketOverviewGrid.innerHTML = indices.map(index => {
+            const available = index.available === true;
+            const change = index.changePercent;
+
+            const direction = typeof change === "number" &&
+                Number.isFinite(change)
+                ? change > 0
+                    ? "positive"
+                    : change < 0
+                        ? "negative"
+                        : "neutral"
+                : "neutral";
+
+            const price = available
+                ? marketOverviewPrice(index.price, index.currency)
+                : "Unavailable";
+
+            const dailyChange = available
+                ? marketOverviewChange(index.change, index.currency)
+                : "Unavailable";
+
+            const dailyPercent = available
+                ? marketOverviewChange(index.changePercent, index.currency, true)
+                : "Unavailable";
+
+            const marketTime = index.marketTime
+                ? new Date(index.marketTime)
+                : null;
+
+            const validMarketTime = marketTime &&
+                !Number.isNaN(marketTime.getTime());
+
+            const quoteTime = validMarketTime
+                ? marketTime.toLocaleString()
+                : "Timestamp unavailable";
+
+            return `
+                <article class="market-overview-card">
+                    <div class="market-overview-card-heading">
+                        <div>
+                            <h3>${marketOverviewEscape(index.name)}</h3>
+                            <span class="market-overview-region">
+                                ${marketOverviewEscape(index.region || "")}
+                            </span>
+                        </div>
+                        <span class="market-overview-market-state">
+                            ${marketOverviewEscape(marketOverviewMarketState(index))}
+                        </span>
+                    </div>
+
+                    <strong class="market-overview-price">
+                        ${marketOverviewEscape(price)}
+                    </strong>
+
+                    <div class="market-overview-change ${direction}">
+                        <span>${marketOverviewEscape(dailyChange)}</span>
+                        <span>${marketOverviewEscape(dailyPercent)}</span>
+                    </div>
+
+                    <div class="market-overview-card-footer">
+                        <span>Quote time</span>
+                        <span>${marketOverviewEscape(quoteTime)}</span>
+                    </div>
+                </article>
+            `;
+        }).join("");
+
+        marketOverviewHasData = true;
+
+        const generatedAt = data.generatedAt
+            ? new Date(data.generatedAt)
+            : null;
+
+        const validGeneratedAt = generatedAt &&
+            !Number.isNaN(generatedAt.getTime());
+
+        if (marketOverviewMeta) {
+            const updatedText = validGeneratedAt
+                ? `Dashboard data retrieved: ${generatedAt.toLocaleString()}`
+                : "Dashboard update time unavailable";
+
+            marketOverviewMeta.textContent =
+                `${updatedText} · Source: ${data.source || "Unknown"}`;
+        }
+
+        if (marketOverviewStatus) {
+            const availableCount = indices.filter(
+                index => index.available === true
+            ).length;
+
+            marketOverviewStatus.textContent =
+                `${availableCount} of ${indices.length} market indices available.`;
+        }
+    }
+
+    async function loadMarketOverview(showLoading = true) {
+        if (marketOverviewLoading || !marketOverviewGrid) {
+            return;
+        }
+
+        marketOverviewLoading = true;
+
+        if (marketOverviewRefreshButton) {
+            marketOverviewRefreshButton.disabled = true;
+            marketOverviewRefreshButton.textContent = "Refreshing...";
+        }
+
+        if (showLoading && !marketOverviewHasData && marketOverviewStatus) {
+            marketOverviewStatus.textContent = "Loading market data...";
+        }
+
+        try {
+            const data = await api("/api/stocks/market-overview");
+            renderMarketOverview(data);
+        } catch (error) {
+            if (marketOverviewStatus) {
+                marketOverviewStatus.textContent = marketOverviewHasData
+                    ? `Refresh failed: ${error.message}. Showing previously retrieved data.`
+                    : `Market overview unavailable: ${error.message}`;
+            }
+        } finally {
+            marketOverviewLoading = false;
+
+            if (marketOverviewRefreshButton) {
+                marketOverviewRefreshButton.disabled = false;
+                marketOverviewRefreshButton.textContent = "Refresh";
+            }
+        }
+    }
+
+    if (marketOverviewRefreshButton) {
+        marketOverviewRefreshButton.addEventListener("click", () => {
+            loadMarketOverview();
+        });
+    }
+
+    loadMarketOverview();
+
+    // Refresh market overview every 60 seconds while visible.
+    const marketOverviewRefreshInterval = window.setInterval(() => {
+        if (!document.hidden) {
+            loadMarketOverview(false);
+        }
+    }, 60000);
     // Company and quote
     // ---------------------------------------------------------
 

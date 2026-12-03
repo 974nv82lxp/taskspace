@@ -59,6 +59,45 @@
             </p>
         </section>
 
+        <section
+            class="panel stock-section market-overview-section"
+            aria-labelledby="market-overview-title"
+        >
+            <div class="stock-section-heading">
+                <div>
+                    <h2 id="market-overview-title">Market Overview</h2>
+                    <p>Major global indices and their latest reported movements.</p>
+                </div>
+
+                <button
+                    id="market-overview-refresh"
+                    class="stocks-nav-button"
+                    type="button"
+                >
+                    Refresh
+                </button>
+            </div>
+
+            <p
+                id="market-overview-status"
+                class="market-overview-status"
+                role="status"
+                aria-live="polite"
+            >
+                Loading market data...
+            </p>
+
+            <div
+                id="market-overview-grid"
+                class="market-overview-grid"
+                aria-label="Major stock market indices"
+            ></div>
+
+            <p
+                id="market-overview-meta"
+                class="market-overview-meta"
+            ></p>
+        </section>
         <section class="panel stock-section">
             <h2>Analyze a stock</h2>
 

@@ -111,6 +111,11 @@ test("TaskSpace backend integration and security checks", async (t) => {
         assert.equal(result.status, 401);
     });
 
+    await t.test("Unauthenticated users cannot access market overview", async () => {
+        const result = await request("/api/stocks/market-overview");
+
+        assert.equal(result.status, 401);
+    });
     await t.test("Registration rejects invalid usernames", async () => {
         const result = await request("/api/auth/register", {
             method: "POST",

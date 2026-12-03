@@ -7,6 +7,17 @@ const router = express.Router();
 
 const FINNHUB_BASE_URL = "https://finnhub.io/api/v1";
 const SYMBOL_PATTERN = /^[A-Z0-9.^_-]{1,20}$/;
+const MARKET_OVERVIEW_CACHE_TTL_MS = 45 * 1000;
+
+const MARKET_OVERVIEW_INDICES = [
+    { symbol: "^GSPC", name: "S&P 500", region: "United States" },
+    { symbol: "^IXIC", name: "Nasdaq Composite", region: "United States" },
+    { symbol: "^DJI", name: "Dow Jones Industrial Average", region: "United States" },
+    { symbol: "^GDAXI", name: "DAX", region: "Germany" }
+];
+
+let marketOverviewCache = null;
+let marketOverviewInFlight = null;
 
 db.exec(`
     CREATE TABLE IF NOT EXISTS stock_watchlist (
@@ -729,6 +740,104 @@ router.delete("/watchlist/:symbol", (req, res, next) => {
     }
 });
 
+// GET /api/stocks/market-overview
+router.get("/market-overview", async (req, res) => {
+    if (
+        marketOverviewCache &&
+        marketOverviewCache.expiresAt > Date.now()
+    ) {
+        return res.json(marketOverviewCache.data);
+    }
+
+    if (!marketOverviewInFlight) {
+        marketOverviewInFlight = (async () => {
+            const yahooFinance = new YahooFinance();
+
+            const symbols = MARKET_OVERVIEW_INDICES.map(
+                (index) => index.symbol
+            );
+
+            const quotes = await yahooFinance.quote(symbols);
+
+            const quoteBySymbol = new Map(
+                (Array.isArray(quotes) ? quotes : [])
+                    .map((quote) => [quote?.symbol, quote])
+            );
+
+            const indices = MARKET_OVERVIEW_INDICES.map((index) => {
+                const quote = quoteBySymbol.get(index.symbol);
+
+                const validPrice =
+                    typeof quote?.regularMarketPrice === "number" &&
+                    Number.isFinite(quote.regularMarketPrice) &&
+                    quote.regularMarketPrice > 0;
+
+                const rawMarketTime = quote?.regularMarketTime;
+                const marketTime = rawMarketTime
+                    ? new Date(rawMarketTime)
+                    : null;
+                const validTimestamp =
+                    marketTime instanceof Date &&
+                    Number.isFinite(marketTime.getTime());
+
+                return {
+                    symbol: index.symbol,
+                    name: index.name,
+                    region: index.region,
+                    available: Boolean(validPrice),
+                    price: validPrice
+                        ? quote.regularMarketPrice
+                        : null,
+                    change: Number.isFinite(quote?.regularMarketChange)
+                        ? quote.regularMarketChange
+                        : null,
+                    changePercent: Number.isFinite(
+                        quote?.regularMarketChangePercent
+                    )
+                        ? quote.regularMarketChangePercent
+                        : null,
+                    currency: quote?.currency || null,
+                    marketState: quote?.marketState || null,
+                    marketTime: validTimestamp
+                        ? marketTime.toISOString()
+                        : null,
+                    quoteSource: quote?.quoteSourceName || "Yahoo Finance",
+                    delayedByMinutes: Number.isFinite(
+                        quote?.exchangeDataDelayedBy
+                    )
+                        ? quote.exchangeDataDelayedBy
+                        : null
+                };
+            });
+
+            const data = {
+                source: "Yahoo Finance",
+                generatedAt: new Date().toISOString(),
+                cacheDurationSeconds:
+                    MARKET_OVERVIEW_CACHE_TTL_MS / 1000,
+                indices
+            };
+
+            marketOverviewCache = {
+                data,
+                expiresAt: Date.now() + MARKET_OVERVIEW_CACHE_TTL_MS
+            };
+
+            return data;
+        })().finally(() => {
+            marketOverviewInFlight = null;
+        });
+    }
+
+    try {
+        const data = await marketOverviewInFlight;
+        return res.json(data);
+    } catch {
+        return res.status(502).json({
+            error: "Market overview data is temporarily unavailable. Please try again."
+        });
+    }
+});
 // GET /api/stocks/AAPL
 router.get("/:symbol", async (req, res, next) => {
     const symbol = normalizeSymbol(req.params.symbol);
