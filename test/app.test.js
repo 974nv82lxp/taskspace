@@ -267,6 +267,237 @@ test("TaskSpace backend integration and security checks", async (t) => {
         cookieB = result.cookie;
     });
 
+    await t.test("Stock alert history is authenticated, private, ordered, and limited", async () => {
+        const unauthenticated = await request("/api/stock-alerts/history");
+        assert.equal(unauthenticated.status, 401);
+
+        for (const invalidLimit of ["0", "101", "abc", "1.5", "-1", "1&limit=2"]) {
+            const result = await request(
+                `/api/stock-alerts/history?limit=${invalidLimit}`,
+                { cookie: cookieA }
+            );
+
+            assert.equal(result.status, 400, `Expected limit ${invalidLimit} to be rejected.`);
+        }
+
+        for (const invalidOffset of ["-1", "01", "abc", "1.5", "1&offset=2"]) {
+            const result = await request(
+                `/api/stock-alerts/history?offset=${invalidOffset}`,
+                { cookie: cookieA }
+            );
+
+            assert.equal(
+                result.status,
+                400,
+                `Expected offset ${invalidOffset} to be rejected.`
+            );
+        }
+
+        const testDb = new Database(TEST_DATABASE_PATH);
+
+        try {
+            const users = testDb.prepare(`
+                SELECT id, username
+                FROM users
+                WHERE username IN (?, ?)
+            `).all(usernameA, usernameB);
+
+            const userIds = new Map(
+                users.map((user) => [user.username, user.id])
+            );
+
+            assert.ok(userIds.has(usernameA));
+            assert.ok(userIds.has(usernameB));
+
+            const insertEvent = testDb.prepare(`
+                INSERT INTO stock_price_alert_events (
+                    user_id,
+                    alert_id,
+                    symbol,
+                    condition,
+                    target_price,
+                    trigger_price,
+                    triggered_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+            `);
+
+            insertEvent.run(
+                userIds.get(usernameA),
+                900001,
+                "AAPL",
+                "above",
+                200,
+                201,
+                "2026-12-01T10:00:00.000Z"
+            );
+
+            insertEvent.run(
+                userIds.get(usernameA),
+                900002,
+                "MSFT",
+                "below",
+                400,
+                399,
+                "2026-12-02T10:00:00.000Z"
+            );
+
+            insertEvent.run(
+                userIds.get(usernameB),
+                900003,
+                "NVDA",
+                "above",
+                180,
+                181,
+                "2026-12-03T10:00:00.000Z"
+            );
+        } finally {
+            testDb.close();
+        }
+
+        const historyA = await request("/api/stock-alerts/history", {
+            cookie: cookieA
+        });
+
+        assert.equal(historyA.status, 200);
+        assert.equal(historyA.data.limit, 50);
+        assert.equal(historyA.data.events.length, 2);
+        assert.deepEqual(
+            historyA.data.events.map((event) => event.symbol),
+            ["MSFT", "AAPL"]
+        );
+        assert.equal(historyA.data.events[0].condition, "below");
+        assert.equal(historyA.data.events[0].targetPrice, 400);
+        assert.equal(historyA.data.events[0].triggerPrice, 399);
+        assert.ok(historyA.data.events[0].triggeredAt);
+
+        const limitedHistory = await request(
+            "/api/stock-alerts/history?limit=1",
+            { cookie: cookieA }
+        );
+
+        assert.equal(limitedHistory.status, 200);
+        assert.equal(limitedHistory.data.limit, 1);
+        assert.equal(limitedHistory.data.events.length, 1);
+        assert.equal(limitedHistory.data.events[0].symbol, "MSFT");
+
+        const pageOne = await request(
+            "/api/stock-alerts/history?limit=1&offset=0",
+            { cookie: cookieA }
+        );
+
+        assert.equal(pageOne.status, 200);
+        assert.equal(pageOne.data.offset, 0);
+        assert.equal(pageOne.data.events.length, 1);
+        assert.equal(pageOne.data.events[0].symbol, "MSFT");
+        assert.equal(pageOne.data.hasMore, true);
+
+        const pageTwo = await request(
+            "/api/stock-alerts/history?limit=1&offset=1",
+            { cookie: cookieA }
+        );
+
+        assert.equal(pageTwo.status, 200);
+        assert.equal(pageTwo.data.offset, 1);
+        assert.equal(pageTwo.data.events.length, 1);
+        assert.equal(pageTwo.data.events[0].symbol, "AAPL");
+        assert.equal(pageTwo.data.hasMore, false);
+
+        const pageThree = await request(
+            "/api/stock-alerts/history?limit=1&offset=2",
+            { cookie: cookieA }
+        );
+
+        assert.equal(pageThree.status, 200);
+        assert.equal(pageThree.data.events.length, 0);
+        assert.equal(pageThree.data.hasMore, false);
+
+        const historyB = await request("/api/stock-alerts/history", {
+            cookie: cookieB
+        });
+
+        assert.equal(historyB.status, 200);
+        assert.equal(historyB.data.events.length, 1);
+        assert.equal(historyB.data.events[0].symbol, "NVDA");
+    });
+    await t.test("Deleting an alert preserves its trigger history", async () => {
+        const created = await request("/api/stock-alerts", {
+            method: "POST",
+            cookie: cookieA,
+            body: JSON.stringify({
+                symbol: "TSLA",
+                condition: "above",
+                targetPrice: 300
+            })
+        });
+
+        assert.equal(created.status, 201);
+        assert.ok(created.data.alert.id);
+
+        const alertId = created.data.alert.id;
+
+
+        const testDb = new Database(TEST_DATABASE_PATH);
+
+        try {
+            const user = testDb.prepare(`
+                SELECT id
+                FROM users
+                WHERE username = ?
+            `).get(usernameA);
+
+            assert.ok(user);
+
+            testDb.prepare(`
+                INSERT INTO stock_price_alert_events (
+                    user_id,
+                    alert_id,
+                    symbol,
+                    condition,
+                    target_price,
+                    trigger_price,
+                    triggered_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+            `).run(
+                user.id,
+                alertId,
+                "TSLA",
+                "above",
+                300,
+                301,
+                "2026-12-03T12:00:00.000Z"
+            );
+        } finally {
+            testDb.close();
+        }
+
+        const deleted = await request(
+            `/api/stock-alerts/${alertId}`,
+            {
+                method: "DELETE",
+                cookie: cookieA
+            }
+        );
+
+        assert.equal(deleted.status, 200);
+
+        const history = await request(
+            "/api/stock-alerts/history",
+            { cookie: cookieA }
+        );
+
+        assert.equal(history.status, 200);
+
+        const preservedEvent = history.data.events.find(
+            event => event.alertId === alertId
+        );
+
+        assert.ok(preservedEvent, "Expected history to survive alert deletion.");
+        assert.equal(preservedEvent.symbol, "TSLA");
+        assert.equal(preservedEvent.targetPrice, 300);
+        assert.equal(preservedEvent.triggerPrice, 301);
+    });
     await t.test("User B cannot see User A's tasks or categories", async () => {
         const result = await request("/api/tasks", {
             cookie: cookieB
@@ -409,6 +640,7 @@ after(async () => {
 
     // Clean up only the separate test database.
     if (fs.existsSync(TEST_DATABASE_PATH)) {
+
         const testDb = new Database(TEST_DATABASE_PATH);
         testDb.pragma("foreign_keys = ON");
 

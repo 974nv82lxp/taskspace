@@ -53,3 +53,7 @@ backups/
 *.zip
 Thumbs.db
 .DS_Store
+
+# Local development snapshots and editor settings
+.snapshots/
+.vscode/.c3-extension-settings.json

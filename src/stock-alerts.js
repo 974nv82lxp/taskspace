@@ -37,6 +37,26 @@ db.exec(`
     CREATE INDEX IF NOT EXISTS
         idx_stock_price_alerts_enabled
     ON stock_price_alerts(enabled, triggered);
+
+    -- Keep trigger history independently of the alert's lifetime.
+    CREATE TABLE IF NOT EXISTS stock_price_alert_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
+        alert_id INTEGER NOT NULL,
+        symbol TEXT NOT NULL,
+        condition TEXT NOT NULL
+            CHECK (condition IN ('above', 'below')),
+        target_price REAL NOT NULL CHECK (target_price > 0),
+        trigger_price REAL NOT NULL CHECK (trigger_price > 0),
+        triggered_at TEXT NOT NULL,
+        FOREIGN KEY (user_id)
+            REFERENCES users(id)
+            ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS
+        idx_stock_price_alert_events_user_triggered
+    ON stock_price_alert_events(user_id, triggered_at DESC, id DESC);
 `);
 
 function requireAuth(req, res, next) {
@@ -96,6 +116,85 @@ function getUserAlert(id, userId) {
 
 router.use(requireAuth);
 
+// List only the signed-in user's trigger history.
+router.get("/history", (req, res) => {
+    const rawLimit = req.query.limit;
+    const rawOffset = req.query.offset;
+    let limit = 50;
+    let offset = 0;
+
+    if (rawLimit !== undefined) {
+        if (
+            typeof rawLimit !== "string" ||
+            !/^[1-9]\d*$/.test(rawLimit)
+        ) {
+            return res.status(400).json({
+                error: "Limit must be a whole number between 1 and 100."
+            });
+        }
+
+        limit = Number(rawLimit);
+
+        if (!Number.isSafeInteger(limit) || limit > 100) {
+            return res.status(400).json({
+                error: "Limit must be a whole number between 1 and 100."
+            });
+        }
+    }
+
+    if (rawOffset !== undefined) {
+        if (
+            typeof rawOffset !== "string" ||
+            !/^(0|[1-9]\d*)$/.test(rawOffset)
+        ) {
+            return res.status(400).json({
+                error: "Offset must be a non-negative whole number."
+            });
+        }
+
+        offset = Number(rawOffset);
+
+        if (!Number.isSafeInteger(offset)) {
+            return res.status(400).json({
+                error: "Offset must be a non-negative whole number."
+            });
+        }
+    }
+
+    const rows = db.prepare(`
+        SELECT
+            id,
+            alert_id,
+            symbol,
+            condition,
+            target_price,
+            trigger_price,
+            triggered_at
+        FROM stock_price_alert_events
+        WHERE user_id = ?
+        ORDER BY triggered_at DESC, id DESC
+        LIMIT ?
+        OFFSET ?
+    `).all(req.session.userId, limit + 1, offset);
+
+    const hasMore = rows.length > limit;
+    const events = rows.slice(0, limit);
+
+    res.json({
+        events: events.map((event) => ({
+            id: event.id,
+            alertId: event.alert_id,
+            symbol: event.symbol,
+            condition: event.condition,
+            targetPrice: event.target_price,
+            triggerPrice: event.trigger_price,
+            triggeredAt: event.triggered_at
+        })),
+        limit,
+        offset,
+        hasMore
+    });
+});
 // List only the signed-in user's alerts.
 router.get("/", (req, res) => {
     const alerts = db.prepare(`

@@ -826,6 +826,131 @@
                 <ul id="watchlist-list"></ul>
             </div>
         </section>
+        <section id="stock-price-alerts" class="panel stock-section stock-alerts-section">
+            <div class="stock-alerts-heading">
+                <div>
+                    <h2>Stock Price Alerts</h2>
+                    <p>Create and manage automatic price alerts for your favourite stocks.</p>
+                </div>
+                <button id="stock-alerts-refresh" type="button">
+                    Refresh alerts
+                </button>
+            </div>
+
+            <form id="stock-alert-form" class="stock-alert-form">
+                <div class="stock-alert-field">
+                    <label for="stock-alert-symbol">Stock symbol</label>
+                    <input
+                        id="stock-alert-symbol"
+                        name="symbol"
+                        type="text"
+                        placeholder="e.g. AAPL"
+                        maxlength="20"
+                        autocomplete="off"
+                        required
+                    >
+                </div>
+
+                <div class="stock-alert-field">
+                    <label for="stock-alert-condition">Condition</label>
+                    <select id="stock-alert-condition" name="condition" required>
+                        <option value="above">Price rises above</option>
+                        <option value="below">Price falls below</option>
+                    </select>
+                </div>
+
+                <div class="stock-alert-field">
+                    <label for="stock-alert-target">Target price</label>
+                    <input
+                        id="stock-alert-target"
+                        name="targetPrice"
+                        type="number"
+                        min="0.000001"
+                        max="1000000000"
+                        step="any"
+                        placeholder="e.g. 250.00"
+                        required
+                    >
+                </div>
+
+                <button id="stock-alert-submit" type="submit">
+                    Create price alert
+                </button>
+            </form>
+
+            <p
+                id="stock-alert-message"
+                class="stock-message"
+                role="status"
+                aria-live="polite"
+            ></p>
+
+            <div class="stock-alerts-summary">
+                <div class="stock-alert-summary-card">
+                    <span id="stock-alert-active-count">0</span>
+                    <span>Active alerts</span>
+                </div>
+
+                <div class="stock-alert-summary-card">
+                    <span id="stock-alert-triggered-count">0</span>
+                    <span>Triggered alerts</span>
+                </div>
+            </div>
+
+            <div class="stock-alerts-list-container">
+                <h3>Your alerts</h3>
+
+                <div
+                    id="stock-alerts-list"
+                    class="stock-alerts-list"
+                    aria-live="polite"
+                >
+                    <p>Loading your price alerts...</p>
+                </div>
+            </div>
+
+            <div class="stock-alert-history-container">
+                <div class="stock-alert-history-heading">
+                    <div>
+                        <h3>Alert History</h3>
+                        <p>A record of price alerts that have been triggered.</p>
+                    </div>
+                </div>
+
+                <div
+                    id="stock-alert-history-list"
+                    class="stock-alert-history-list"
+                    aria-live="polite"
+                >
+                    <p>Loading alert history...</p>
+                </div>
+
+                <div class="stock-alert-history-actions">
+                    <button
+                        id="stock-alert-history-load-more"
+                        class="btn btn-secondary"
+                        type="button"
+                        hidden
+                    >
+                        Load more
+                    </button>
+                </div>
+            </div>
+
+            <div class="stock-alerts-notifications">
+                <div>
+                    <strong>Browser notifications</strong>
+                    <p>Receive a notification when a monitored price reaches its target.</p>
+                </div>
+
+                <button
+                    id="stock-alert-notifications"
+                    type="button"
+                >
+                    Enable notifications
+                </button>
+            </div>
+        </section>
     </main>
 </body>
 </html>

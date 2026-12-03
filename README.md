@@ -12,7 +12,7 @@ TaskSpace includes the following modules:
 - **Forum:** Community discussions and social features.
 - **Private messaging:** Communication between registered users.
 - **Stock analysis:** Market information, company fundamentals, technical indicators and watchlists.
-- **Stock alerts:** Stock-related alert functionality.
+- **Stock alerts:** Create and manage above/below price alerts, receive optional browser notifications, and review persistent trigger history.
 - **Shop:** A shop module.
 - **YouTube watcher:** A module for monitoring YouTube content.
 - **Technical analysis:** Additional stock-analysis tools.
@@ -179,6 +179,31 @@ Operators should obtain and configure their own credentials where required and r
 
 TaskSpace does not include third-party API credentials.
 
+## Stock price alerts
+
+Authenticated users can create stock price alerts with either an **above** or **below** target-price condition.
+
+### Automatic monitoring
+
+The background stock-alert monitor:
+
+- Starts automatically with the application when `FINNHUB_API_KEY` is configured.
+- Waits approximately five seconds before its first monitoring cycle.
+- Checks active, untriggered alert symbols approximately every 60 seconds.
+- Retrieves one quote per distinct symbol and spaces sequential requests to respect provider rate limits.
+- Records a trigger when the current quote reaches or crosses an alert's target price.
+
+Monitoring depends on Finnhub availability, API limits and a valid API key. Without the key, the application can still start, but automatic stock-alert monitoring is not started.
+
+### Trigger history
+
+When an alert triggers, TaskSpace records its symbol, condition, target price, trigger price and trigger timestamp in SQLite.
+
+Trigger history is associated with the authenticated user. The history remains available even if the corresponding alert is later deleted. The interface loads history in pages and provides a **Load more** control for older events.
+
+### Browser notifications
+
+Users can optionally enable browser notifications from the stock-alert interface. Notifications require browser permission and appropriate browser support. They are separate from the persistent server-side trigger history.
 ## Security and deployment
 
 The project includes authentication, password hashing, authenticated routes, security headers and request-size limits.

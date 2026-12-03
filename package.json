@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "test": "node --test ./test/app.test.js"
+    "test": "node --test ./test/app.test.js ./test/stock-alert-monitor.test.js"
   },
   "dependencies": {
     "bcryptjs": "^3.0.0",

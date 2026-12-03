@@ -2,6 +2,10 @@ import chatRouter from "./chat.js";
 import stockAlertsRouter from "./stock-alerts.js";
 import shopRouter from "./shop.js";
 import "dotenv/config";
+import {
+    startStockAlertMonitor,
+    stopStockAlertMonitor
+} from "./stock-alert-monitor.js";
 import stocksRouter from "./stocks.js";
 import express from "express";
 import session from "express-session";
@@ -1171,6 +1175,7 @@ app.use((error, req, res, next) => {
 
 const server = app.listen(PORT, () => {
     console.log(`TaskSpace is running at http://localhost:${PORT}`);
+    startStockAlertMonitor();
 });
 
 let shuttingDown = false;
@@ -1181,6 +1186,8 @@ function shutdown() {
     }
 
     shuttingDown = true;
+
+    stopStockAlertMonitor();
 
     server.close(() => {
         db.close();

@@ -472,6 +472,37 @@ async function finnhubRequest(endpoint, parameters = {}) {
     return response.json();
 }
 
+export async function getFinnhubQuote(symbol) {
+    const normalizedSymbol = normalizeSymbol(symbol);
+
+    if (!normalizedSymbol) {
+        const error = new Error("Invalid stock symbol.");
+        error.status = 400;
+        throw error;
+    }
+
+    const quote = await finnhubRequest("/quote", {
+        symbol: normalizedSymbol
+    });
+
+    const price = Number(quote?.c);
+
+    if (!Number.isFinite(price) || price <= 0) {
+        const error = new Error(
+            `Finnhub returned no valid current price for ${normalizedSymbol}.`
+        );
+        error.status = 502;
+        throw error;
+    }
+
+    return {
+        symbol: normalizedSymbol,
+        price,
+        timestamp: Number.isFinite(quote?.t)
+            ? new Date(quote.t * 1000).toISOString()
+            : null
+    };
+}
 function calculateSMA(values, period) {
     if (values.length < period) return null;
 

@@ -5386,6 +5386,575 @@ const rows = [
     }
     container.replaceChildren(summary, chartsContainer, exportButton, table);
 }
+    // ---------------------------------------------------------
+    // STOCK PRICE ALERTS
+    // ---------------------------------------------------------
+
+    const stockAlertForm = byId("stock-alert-form");
+    const stockAlertList = byId("stock-alerts-list");
+    const stockAlertMessage = byId("stock-alert-message");
+    const stockAlertRefresh = byId("stock-alerts-refresh");
+    const stockAlertActiveCount = byId("stock-alert-active-count");
+    const stockAlertTriggeredCount = byId("stock-alert-triggered-count");
+
+    function setStockAlertMessage(message, isError = false) {
+        if (!stockAlertMessage) return;
+
+        stockAlertMessage.textContent = message;
+        stockAlertMessage.classList.toggle("is-error", isError);
+    }
+
+    function formatStockAlertPrice(value) {
+        const price = Number(value);
+
+        if (!Number.isFinite(price)) {
+            return "Not available";
+        }
+
+        return price.toLocaleString(undefined, {
+            style: "currency",
+            currency: "USD",
+            maximumFractionDigits: 4
+        });
+    }
+
+    function createStockAlertButton(label, action, id, className = "") {
+        const button = document.createElement("button");
+
+        button.type = "button";
+        button.textContent = label;
+        button.dataset.alertAction = action;
+        button.dataset.alertId = String(id);
+
+        if (className) {
+            button.className = className;
+        }
+
+        return button;
+    }
+
+    function renderStockAlerts(alerts) {
+        if (!stockAlertList) return;
+
+        const activeCount = alerts.filter(
+            alert => alert.enabled && !alert.triggered
+        ).length;
+
+        const triggeredCount = alerts.filter(
+            alert => alert.triggered
+        ).length;
+
+        if (stockAlertActiveCount) {
+            stockAlertActiveCount.textContent = String(activeCount);
+        }
+
+        if (stockAlertTriggeredCount) {
+            stockAlertTriggeredCount.textContent = String(triggeredCount);
+        }
+
+        if (alerts.length === 0) {
+            const empty = document.createElement("p");
+            empty.textContent = "You have no price alerts yet.";
+            stockAlertList.replaceChildren(empty);
+            return;
+        }
+
+        const fragment = document.createDocumentFragment();
+
+        alerts.forEach(alert => {
+            const card = document.createElement("article");
+            card.className = "stock-alert-card";
+
+            const heading = document.createElement("div");
+            heading.className = "stock-alert-card-heading";
+
+            const symbol = document.createElement("strong");
+            symbol.className = "stock-alert-symbol";
+            symbol.textContent = alert.symbol;
+
+            const status = document.createElement("span");
+            status.className = "stock-alert-status";
+
+            if (alert.triggered) {
+                status.textContent = "Triggered";
+                status.classList.add("is-triggered");
+            } else if (!alert.enabled) {
+                status.textContent = "Paused";
+                status.classList.add("is-paused");
+            } else {
+                status.textContent = "Active";
+                status.classList.add("is-active");
+            }
+
+            heading.append(symbol, status);
+
+            const description = document.createElement("p");
+            description.className = "stock-alert-description";
+
+            const direction = alert.condition === "above"
+                ? "rises above"
+                : "falls below";
+
+            description.textContent =
+                `${alert.symbol} ${direction} ` +
+                formatStockAlertPrice(alert.targetPrice);
+
+            const lastPrice = document.createElement("p");
+            lastPrice.className = "stock-alert-last-price";
+            lastPrice.textContent =
+                `Last monitored price: ${formatStockAlertPrice(alert.lastPrice)}`;
+
+            const actions = document.createElement("div");
+            actions.className = "stock-alert-actions";
+
+            const toggleLabel = alert.triggered
+                ? "Re-arm"
+                : alert.enabled
+                    ? "Disable"
+                    : "Enable";
+
+            actions.appendChild(
+                createStockAlertButton(
+                    toggleLabel,
+                    "toggle",
+                    alert.id
+                )
+            );
+
+            actions.appendChild(
+                createStockAlertButton(
+                    "Delete",
+                    "delete",
+                    alert.id,
+                    "stock-alert-delete-button"
+                )
+            );
+
+            card.append(heading, description, lastPrice, actions);
+            fragment.appendChild(card);
+        });
+
+        stockAlertList.replaceChildren(fragment);
+    }
+
+    const stockAlertHistoryList = byId("stock-alert-history-list");
+    const stockAlertHistoryLoadMore = byId("stock-alert-history-load-more");
+
+    let stockAlertHistoryOffset = 0;
+    let stockAlertHistoryHasMore = false;
+    let stockAlertHistoryLoading = false;
+
+    function renderStockAlertHistory(events, append = false) {
+        if (!stockAlertHistoryList) return;
+
+        if (!Array.isArray(events) || events.length === 0) {
+            if (!append) {
+                const empty = document.createElement("p");
+                empty.textContent = "No triggered price alerts have been recorded yet.";
+                stockAlertHistoryList.replaceChildren(empty);
+            }
+            return;
+        }
+
+        const fragment = document.createDocumentFragment();
+
+        events.forEach(event => {
+            const card = document.createElement("article");
+            card.className = "stock-alert-history-card";
+
+            const heading = document.createElement("div");
+            heading.className = "stock-alert-history-card-heading";
+
+            const symbol = document.createElement("strong");
+            symbol.className = "stock-alert-symbol";
+            symbol.textContent = String(event.symbol || "Unknown symbol");
+
+            const condition = document.createElement("span");
+            condition.className = "stock-alert-history-condition";
+            condition.textContent =
+                event.condition === "above" ? "Rose above" : "Fell below";
+
+            heading.append(symbol, condition);
+
+            const target = document.createElement("p");
+            target.textContent =
+                `Target price: ${formatStockAlertPrice(event.targetPrice)}`;
+
+            const trigger = document.createElement("p");
+            trigger.textContent =
+                `Trigger price: ${formatStockAlertPrice(event.triggerPrice)}`;
+
+            const timestamp = document.createElement("p");
+            timestamp.className = "stock-alert-history-time";
+
+            const parsedDate = new Date(event.triggeredAt);
+            timestamp.textContent = Number.isNaN(parsedDate.getTime())
+                ? "Trigger time unavailable"
+                : `Triggered: ${parsedDate.toLocaleString()}`;
+
+            card.append(heading, target, trigger, timestamp);
+            fragment.appendChild(card);
+        });
+
+        if (append) {
+            stockAlertHistoryList.appendChild(fragment);
+        } else {
+            stockAlertHistoryList.replaceChildren(fragment);
+        }
+    }
+
+    async function loadStockAlertHistory(append = false) {
+        if (
+            !stockAlertHistoryList ||
+            stockAlertHistoryLoading ||
+            (append && !stockAlertHistoryHasMore)
+        ) {
+            return;
+        }
+
+        stockAlertHistoryLoading = true;
+
+        if (stockAlertHistoryLoadMore) {
+            stockAlertHistoryLoadMore.disabled = true;
+            stockAlertHistoryLoadMore.textContent = "Loading...";
+        }
+
+        const requestedOffset = append ? stockAlertHistoryOffset : 0;
+
+        try {
+            const data = await api(
+                `/api/stock-alerts/history?limit=50&offset=${requestedOffset}`
+            );
+
+            const events = Array.isArray(data.events) ? data.events : [];
+
+            renderStockAlertHistory(events, append);
+
+            stockAlertHistoryOffset = requestedOffset + events.length;
+            stockAlertHistoryHasMore = Boolean(data.hasMore);
+
+        } catch (error) {
+            if (!append) {
+                const message = document.createElement("p");
+                message.textContent = `Could not load alert history: ${error.message}`;
+                stockAlertHistoryList.replaceChildren(message);
+            } else if (stockAlertHistoryLoadMore) {
+                stockAlertHistoryLoadMore.textContent = "Retry loading more";
+            }
+        } finally {
+            stockAlertHistoryLoading = false;
+
+            if (stockAlertHistoryLoadMore) {
+                stockAlertHistoryLoadMore.disabled = false;
+                stockAlertHistoryLoadMore.hidden = !stockAlertHistoryHasMore;
+
+                if (stockAlertHistoryLoadMore.textContent === "Loading...") {
+                    stockAlertHistoryLoadMore.textContent = "Load more";
+                }
+            }
+        }
+    }
+
+    if (stockAlertHistoryLoadMore) {
+        stockAlertHistoryLoadMore.addEventListener("click", () => {
+            loadStockAlertHistory(true);
+        });
+    }
+    // ---------------------------------------------------------
+    // STOCK ALERT BROWSER NOTIFICATIONS
+    // ---------------------------------------------------------
+
+    const stockAlertNotificationButton =
+        byId("stock-alert-notifications");
+
+    const seenTriggeredStockAlerts = new Set();
+
+    let stockAlertsInitialized = false;
+    let stockAlertsLoading = false;
+
+    function updateStockAlertNotificationButton() {
+        if (!stockAlertNotificationButton) return;
+        if (!("Notification" in window)) return;
+
+        const permission = Notification.permission;
+
+        stockAlertNotificationButton.textContent =
+            permission === "granted"
+                ? "Notifications enabled"
+                : permission === "denied"
+                    ? "Notifications blocked"
+                    : "Enable notifications";
+    }
+
+    if (stockAlertNotificationButton) {
+        updateStockAlertNotificationButton();
+
+        stockAlertNotificationButton.addEventListener(
+            "click",
+            async () => {
+                if (!window.isSecureContext) {
+                    setStockAlertMessage(
+                        "Browser notifications require HTTPS or localhost.",
+                        true
+                    );
+                    return;
+                }
+
+                if (!("Notification" in window)) {
+                    setStockAlertMessage(
+                        "This browser does not support notifications.",
+                        true
+                    );
+                    return;
+                }
+
+                try {
+                    let permission = Notification.permission;
+
+                    if (permission === "default") {
+                        permission =
+                            await Notification.requestPermission();
+                    }
+
+                    updateStockAlertNotificationButton();
+
+                    if (permission === "granted") {
+                        setStockAlertMessage(
+                            "Browser notifications are enabled."
+                        );
+                    } else if (permission === "denied") {
+                        setStockAlertMessage(
+                            "Notifications were blocked. Change the browser site permissions to enable them.",
+                            true
+                        );
+                    }
+                } catch (error) {
+                    setStockAlertMessage(error.message, true);
+                }
+            }
+        );
+    }
+
+    // ---------------------------------------------------------
+    // LOAD AND MONITOR STOCK ALERTS
+    // ---------------------------------------------------------
+
+    async function loadStockAlerts(refreshHistory = true) {
+        if (!stockAlertList || stockAlertsLoading) return;
+
+        stockAlertsLoading = true;
+
+        try {
+            const data = await api("/api/stock-alerts");
+
+            const alerts = Array.isArray(data.alerts)
+                ? data.alerts
+                : [];
+
+            if (stockAlertsInitialized) {
+                alerts.forEach(alert => {
+                    if (!alert.triggered) return;
+
+                    const triggerKey =
+                        `${alert.id}:${alert.triggeredAt || "triggered"}`;
+
+                    if (seenTriggeredStockAlerts.has(triggerKey)) {
+                        return;
+                    }
+
+                    seenTriggeredStockAlerts.add(triggerKey);
+
+                    if (
+                        "Notification" in window &&
+                        Notification.permission === "granted"
+                    ) {
+                        try {
+                            const direction =
+                                alert.condition === "above"
+                                    ? "rose above"
+                                    : "fell below";
+
+                            new Notification("Stock price alert", {
+                                body:
+                                    `${alert.symbol} ${direction} ` +
+                                    formatStockAlertPrice(alert.targetPrice),
+                                tag: `stock-alert-${alert.id}`
+                            });
+                        } catch (notificationError) {
+                            console.warn(
+                                "Could not display stock alert notification:",
+                                notificationError
+                            );
+                        }
+                    }
+                });
+            } else {
+                alerts.forEach(alert => {
+                    if (!alert.triggered) return;
+
+                    seenTriggeredStockAlerts.add(
+                        `${alert.id}:${alert.triggeredAt || "triggered"}`
+                    );
+                });
+
+                stockAlertsInitialized = true;
+            }
+
+            renderStockAlerts(alerts);
+            if (refreshHistory) await loadStockAlertHistory();
+        } catch (error) {
+            const message = document.createElement("p");
+            message.textContent = error.message;
+            stockAlertList.replaceChildren(message);
+
+            setStockAlertMessage(error.message, true);
+        } finally {
+            stockAlertsLoading = false;
+        }
+    }
+
+    if (stockAlertForm) {
+        stockAlertForm.addEventListener("submit", async event => {
+            event.preventDefault();
+
+            const symbolInput = byId("stock-alert-symbol");
+            const conditionInput = byId("stock-alert-condition");
+            const targetInput = byId("stock-alert-target");
+            const submitButton = byId("stock-alert-submit");
+
+            const symbol = normalizeSymbol(symbolInput?.value);
+            const condition = conditionInput?.value;
+            const targetPrice = Number(targetInput?.value);
+
+            if (!symbol) {
+                setStockAlertMessage("Enter a valid stock symbol.", true);
+                return;
+            }
+
+            if (
+                !["above", "below"].includes(condition) ||
+                !Number.isFinite(targetPrice) ||
+                targetPrice <= 0 ||
+                targetPrice > 1000000000
+            ) {
+                setStockAlertMessage(
+                    "Enter a valid condition and positive target price.",
+                    true
+                );
+                return;
+            }
+
+            if (submitButton) submitButton.disabled = true;
+
+            try {
+                const result = await api("/api/stock-alerts", {
+                    method: "POST",
+                    body: JSON.stringify({
+                        symbol,
+                        condition,
+                        targetPrice
+                    })
+                });
+
+                stockAlertForm.reset();
+
+                setStockAlertMessage(
+                    result.message || "Price alert created."
+                );
+
+                await loadStockAlerts();
+            } catch (error) {
+                setStockAlertMessage(error.message, true);
+            } finally {
+                if (submitButton) submitButton.disabled = false;
+            }
+        });
+    }
+
+    if (stockAlertRefresh) {
+        stockAlertRefresh.addEventListener(
+            "click",
+            loadStockAlerts
+        );
+    }
+
+    if (stockAlertList) {
+        stockAlertList.addEventListener("click", async event => {
+            const button = event.target.closest(
+                "button[data-alert-action]"
+            );
+
+            if (!button || !stockAlertList.contains(button)) {
+                return;
+            }
+
+            const action = button.dataset.alertAction;
+            const id = button.dataset.alertId;
+
+            if (!id || !["toggle", "delete"].includes(action)) {
+                return;
+            }
+
+            button.disabled = true;
+
+            try {
+                if (action === "toggle") {
+                    const shouldEnable =
+                        button.textContent === "Enable" ||
+                        button.textContent === "Re-arm";
+
+                    const result = await api(
+                        `/api/stock-alerts/${encodeURIComponent(id)}`,
+                        {
+                            method: "PATCH",
+                            body: JSON.stringify({
+                                enabled: shouldEnable
+                            })
+                        }
+                    );
+
+                    setStockAlertMessage(
+                        result.message || "Alert updated."
+                    );
+                } else {
+                    const confirmed = window.confirm(
+                        "Delete this stock price alert?"
+                    );
+
+                    if (!confirmed) {
+                        button.disabled = false;
+                        return;
+                    }
+
+                    const result = await api(
+                        `/api/stock-alerts/${encodeURIComponent(id)}`,
+                        {
+                            method: "DELETE"
+                        }
+                    );
+
+                    setStockAlertMessage(
+                        result.message || "Alert deleted."
+                    );
+                }
+
+                await loadStockAlerts();
+            } catch (error) {
+                setStockAlertMessage(error.message, true);
+                button.disabled = false;
+            }
+        });
+    }
+
+    loadStockAlerts();
+
+    // Refresh alert status every 30 seconds while this tab is visible.
+    const stockAlertRefreshInterval = window.setInterval(() => {
+        if (!document.hidden) {
+            loadStockAlerts(false);
+        }
+    }, 30000);
+
     // Initial page load
     // ---------------------------------------------------------
 
