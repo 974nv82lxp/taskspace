@@ -98,6 +98,57 @@
                 class="market-overview-meta"
             ></p>
         </section>
+        <section
+            class="panel stock-section market-breadth-section"
+            aria-labelledby="market-breadth-title"
+        >
+            <div class="stock-section-heading">
+                <div>
+                    <h2 id="market-breadth-title">Market Breadth</h2>
+                    <p>Daily market participation across Yahoo Finance's US most-active stocks.</p>
+                </div>
+
+                <button
+                    id="market-breadth-refresh"
+                    class="stocks-nav-button"
+                    type="button"
+                >
+                    Refresh
+                </button>
+            </div>
+
+            <p
+                id="market-breadth-status"
+                class="market-breadth-status"
+                role="status"
+                aria-live="polite"
+            >
+                Loading market breadth...
+            </p>
+
+            <div
+                id="market-breadth-grid"
+                class="market-breadth-grid"
+                aria-label="Market breadth statistics"
+            ></div>
+
+            <div
+                id="market-breadth-bar"
+                class="market-breadth-bar"
+                role="img"
+                aria-label="Market breadth distribution"
+            ></div>
+
+            <div
+                id="market-breadth-legend"
+                class="market-breadth-legend"
+            ></div>
+
+            <p
+                id="market-breadth-meta"
+                class="market-breadth-meta"
+            ></p>
+        </section>
         <section class="panel stock-section">
             <h2>Analyze a stock</h2>
 

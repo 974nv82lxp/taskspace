@@ -2,12 +2,19 @@
 import express from "express";
 import db from "./db.js";
 import YahooFinance from "yahoo-finance2";
+import { calculateMarketBreadth } from "./market-breadth.js";
 
 const router = express.Router();
 
 const FINNHUB_BASE_URL = "https://finnhub.io/api/v1";
 const SYMBOL_PATTERN = /^[A-Z0-9.^_-]{1,20}$/;
 const MARKET_OVERVIEW_CACHE_TTL_MS = 45 * 1000;
+const MARKET_BREADTH_CACHE_TTL_MS = 60 * 1000;
+const MARKET_BREADTH_PAGE_SIZE = 250;
+const MARKET_BREADTH_MAX_SYMBOLS = 5000;
+
+let marketBreadthCache = null;
+let marketBreadthInFlight = null;
 
 const MARKET_OVERVIEW_INDICES = [
     { symbol: "^GSPC", name: "S&P 500", region: "United States" },
@@ -835,6 +842,130 @@ router.get("/market-overview", async (req, res) => {
     } catch {
         return res.status(502).json({
             error: "Market overview data is temporarily unavailable. Please try again."
+        });
+    }
+});
+// GET /api/stocks/market-breadth
+// Breadth is measured only across Yahoo Finance's US most-active universe.
+router.get("/market-breadth", async (req, res) => {
+    if (
+        marketBreadthCache &&
+        marketBreadthCache.expiresAt > Date.now()
+    ) {
+        return res.json(marketBreadthCache.data);
+    }
+
+    if (!marketBreadthInFlight) {
+        marketBreadthInFlight = (async () => {
+            const yahooFinance = new YahooFinance({
+                suppressNotices: ["yahooSurvey"]
+            });
+
+            const quotesBySymbol = new Map();
+            let reportedTotal = null;
+
+            for (
+                let start = 0;
+                reportedTotal === null || start < reportedTotal;
+                start += MARKET_BREADTH_PAGE_SIZE
+            ) {
+                const result = await yahooFinance.screener(
+                    "most_actives",
+                    {
+                        count: MARKET_BREADTH_PAGE_SIZE,
+                        start,
+                        region: "US",
+                        lang: "en-US"
+                    }
+                );
+
+                const pageTotal = result?.total;
+                const pageQuotes = result?.quotes;
+
+                if (
+                    !Number.isInteger(pageTotal) ||
+                    pageTotal < 0 ||
+                    pageTotal > MARKET_BREADTH_MAX_SYMBOLS ||
+                    !Array.isArray(pageQuotes)
+                ) {
+                    throw new Error(
+                        "Yahoo Finance returned an invalid screener response."
+                    );
+                }
+
+                if (reportedTotal === null) {
+                    reportedTotal = pageTotal;
+                } else if (pageTotal !== reportedTotal) {
+                    throw new Error(
+                        "The Yahoo Finance screener changed during pagination."
+                    );
+                }
+
+                if (pageQuotes.length === 0 && start < reportedTotal) {
+                    throw new Error(
+                        "Yahoo Finance returned an incomplete screener page."
+                    );
+                }
+
+                for (const quote of pageQuotes) {
+                    const symbol = typeof quote?.symbol === "string"
+                        ? quote.symbol.trim()
+                        : "";
+
+                    if (symbol) {
+                        quotesBySymbol.set(symbol, quote);
+                    }
+                }
+
+                if (pageQuotes.length < MARKET_BREADTH_PAGE_SIZE) {
+                    if (start + pageQuotes.length < reportedTotal) {
+                        throw new Error(
+                            "Yahoo Finance returned fewer rows than expected."
+                        );
+                    }
+                }
+            }
+
+            if (quotesBySymbol.size !== reportedTotal) {
+                throw new Error(
+                    "Yahoo Finance returned an incomplete or duplicated universe."
+                );
+            }
+
+            const breadthStats = calculateMarketBreadth(
+                [...quotesBySymbol.values()],
+                reportedTotal
+            );
+
+            const data = {
+                source: "Yahoo Finance",
+                universe: "US most-active stocks",
+                region: "United States",
+                generatedAt: new Date().toISOString(),
+                cacheDurationSeconds:
+                    MARKET_BREADTH_CACHE_TTL_MS / 1000,
+                reportedTotal,
+                returnedCount: quotesBySymbol.size,
+                ...breadthStats
+            };
+
+            marketBreadthCache = {
+                data,
+                expiresAt: Date.now() + MARKET_BREADTH_CACHE_TTL_MS
+            };
+
+            return data;
+        })().finally(() => {
+            marketBreadthInFlight = null;
+        });
+    }
+
+    try {
+        const data = await marketBreadthInFlight;
+        return res.json(data);
+    } catch {
+        return res.status(502).json({
+            error: "Market breadth data is temporarily unavailable. Please try again."
         });
     }
 });

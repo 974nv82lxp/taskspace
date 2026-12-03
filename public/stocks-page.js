@@ -1589,6 +1589,241 @@ if (
             loadMarketOverview(false);
         }
     }, 60000);
+    // ---------------------------------------------------------
+    // Market breadth
+    // ---------------------------------------------------------
+
+    const marketBreadthGrid = byId("market-breadth-grid");
+    const marketBreadthStatus = byId("market-breadth-status");
+    const marketBreadthBar = byId("market-breadth-bar");
+    const marketBreadthLegend = byId("market-breadth-legend");
+    const marketBreadthMeta = byId("market-breadth-meta");
+    const marketBreadthRefreshButton = byId("market-breadth-refresh");
+
+    let marketBreadthLoading = false;
+    let marketBreadthHasData = false;
+
+    function marketBreadthEscape(value) {
+        return String(value ?? "").replace(/[&<>"']/g, character => ({
+            "&": "&amp;",
+            "<": "&lt;",
+            ">": "&gt;",
+            '"': "&quot;",
+            "'": "&#39;"
+        })[character]);
+    }
+
+    function marketBreadthNumber(value, decimals = 0) {
+        if (typeof value !== "number" || !Number.isFinite(value)) {
+            return "Unavailable";
+        }
+
+        return new Intl.NumberFormat(undefined, {
+            minimumFractionDigits: decimals,
+            maximumFractionDigits: decimals
+        }).format(value);
+    }
+
+    function renderMarketBreadth(data) {
+        if (!marketBreadthGrid) {
+            return;
+        }
+
+        const advancing = data.advancing;
+        const declining = data.declining;
+        const unchanged = data.unchanged;
+        const validStocks = data.validStocks;
+        const reportedTotal = data.reportedTotal;
+
+        const countsAreValid = [
+            advancing,
+            declining,
+            unchanged,
+            validStocks,
+            reportedTotal
+        ].every(value =>
+            Number.isInteger(value) && value >= 0
+        );
+
+        if (!countsAreValid) {
+            throw new Error("Market breadth returned invalid stock counts.");
+        }
+
+        if (advancing + declining + unchanged !== validStocks) {
+            throw new Error("Market breadth counts do not match the valid stock total.");
+        }
+
+        const percentageAdvancing = data.percentageAdvancing;
+        const advanceDeclineRatio = data.advanceDeclineRatio;
+        const coveragePercent = data.coveragePercent;
+
+        const cards = [
+            {
+                label: "Advancing",
+                value: marketBreadthNumber(advancing),
+                detail: "Stocks moving higher",
+                direction: "positive"
+            },
+            {
+                label: "Declining",
+                value: marketBreadthNumber(declining),
+                detail: "Stocks moving lower",
+                direction: "negative"
+            },
+            {
+                label: "Unchanged",
+                value: marketBreadthNumber(unchanged),
+                detail: "No reported daily change",
+                direction: "neutral"
+            },
+            {
+                label: "Advancing share",
+                value: percentageAdvancing == null
+                    ? "Unavailable"
+                    : `${marketBreadthNumber(percentageAdvancing, 2)}%`,
+                detail: "Percentage of valid stocks advancing",
+                direction: "neutral"
+            },
+            {
+                label: "Advance / Decline",
+                value: advanceDeclineRatio == null
+                    ? "N/A"
+                    : marketBreadthNumber(advanceDeclineRatio, 2),
+                detail: "Advancers divided by decliners",
+                direction: "neutral"
+            },
+            {
+                label: "Data coverage",
+                value: coveragePercent == null
+                    ? "Unavailable"
+                    : `${marketBreadthNumber(coveragePercent, 2)}%`,
+                detail: `${marketBreadthNumber(validStocks)} of ${marketBreadthNumber(reportedTotal)} stocks`,
+                direction: "neutral"
+            }
+        ];
+
+        marketBreadthGrid.innerHTML = cards.map(card => `
+            <article class="market-breadth-card">
+                <span class="market-breadth-card-label">
+                    ${marketBreadthEscape(card.label)}
+                </span>
+                <strong class="market-breadth-card-value ${card.direction}">
+                    ${marketBreadthEscape(card.value)}
+                </strong>
+                <span class="market-breadth-card-detail">
+                    ${marketBreadthEscape(card.detail)}
+                </span>
+            </article>
+        `).join("");
+
+        if (marketBreadthBar && validStocks > 0) {
+            const advancingWidth = (advancing / validStocks) * 100;
+            const decliningWidth = (declining / validStocks) * 100;
+            const unchangedWidth = (unchanged / validStocks) * 100;
+
+            marketBreadthBar.innerHTML = `
+                <span class="market-breadth-bar-advancing"
+                    style="width: ${advancingWidth}%"></span>
+                <span class="market-breadth-bar-unchanged"
+                    style="width: ${unchangedWidth}%"></span>
+                <span class="market-breadth-bar-declining"
+                    style="width: ${decliningWidth}%"></span>
+            `;
+
+            marketBreadthBar.setAttribute(
+                "aria-label",
+                `Of ${validStocks} valid stocks: ${advancing} advancing, ${declining} declining, ${unchanged} unchanged.`
+            );
+        } else if (marketBreadthBar) {
+            marketBreadthBar.innerHTML = "";
+        }
+
+        if (marketBreadthLegend) {
+            marketBreadthLegend.innerHTML = `
+                <span><i class="market-breadth-dot advancing"></i>
+                    Advancing: ${marketBreadthNumber(advancing)}</span>
+                <span><i class="market-breadth-dot unchanged"></i>
+                    Unchanged: ${marketBreadthNumber(unchanged)}</span>
+                <span><i class="market-breadth-dot declining"></i>
+                    Declining: ${marketBreadthNumber(declining)}</span>
+            `;
+        }
+
+        marketBreadthHasData = true;
+
+        if (marketBreadthStatus) {
+            marketBreadthStatus.textContent =
+                `${marketBreadthNumber(validStocks)} stocks with valid daily change data. ` +
+                `Universe: ${data.universe || "Yahoo Finance US most-active stocks"}.`;
+        }
+
+        if (marketBreadthMeta) {
+            const generatedAt = data.generatedAt
+                ? new Date(data.generatedAt)
+                : null;
+
+            const validGeneratedAt = generatedAt &&
+                !Number.isNaN(generatedAt.getTime());
+
+            const updatedText = validGeneratedAt
+                ? generatedAt.toLocaleString()
+                : "Timestamp unavailable";
+
+            marketBreadthMeta.textContent =
+                `Updated: ${updatedText} · Source: ${data.source || "Unknown"} · ` +
+                `Universe size: ${marketBreadthNumber(reportedTotal)} symbols`;
+        }
+    }
+
+    async function loadMarketBreadth(showLoading = true) {
+        if (marketBreadthLoading || !marketBreadthGrid) {
+            return;
+        }
+
+        marketBreadthLoading = true;
+
+        if (marketBreadthRefreshButton) {
+            marketBreadthRefreshButton.disabled = true;
+            marketBreadthRefreshButton.textContent = "Refreshing...";
+        }
+
+        if (showLoading && !marketBreadthHasData && marketBreadthStatus) {
+            marketBreadthStatus.textContent = "Loading market breadth data...";
+        }
+
+        try {
+            const data = await api("/api/stocks/market-breadth");
+            renderMarketBreadth(data);
+        } catch (error) {
+            if (marketBreadthStatus) {
+                marketBreadthStatus.textContent = marketBreadthHasData
+                    ? `Refresh failed: ${error.message}. Showing previously retrieved data.`
+                    : `Market breadth unavailable: ${error.message}`;
+            }
+        } finally {
+            marketBreadthLoading = false;
+
+            if (marketBreadthRefreshButton) {
+                marketBreadthRefreshButton.disabled = false;
+                marketBreadthRefreshButton.textContent = "Refresh";
+            }
+        }
+    }
+
+    if (marketBreadthRefreshButton) {
+        marketBreadthRefreshButton.addEventListener("click", () => {
+            loadMarketBreadth();
+        });
+    }
+
+    loadMarketBreadth();
+
+    // Refresh market breadth every 60 seconds while visible.
+    window.setInterval(() => {
+        if (!document.hidden) {
+            loadMarketBreadth(false);
+        }
+    }, 60000);
     // Company and quote
     // ---------------------------------------------------------
 
