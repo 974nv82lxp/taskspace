@@ -173,7 +173,7 @@
     <section class="panel stock-section">
         <h2>Historical closing prices</h2>
         <div class="ta-chart-wrap">
-            <canvas id="ta-price-chart" class="ta-chart" role="img" aria-label="Historical closing price chart"></canvas>
+            <div id="ta-price-chart" class="ta-chart" role="img" aria-label="Historical closing price chart"></div>
         </div>
         <p id="ta-price-chart-message" class="ta-muted">Waiting for price history.</p>
     </section>
@@ -215,7 +215,7 @@
     <section class="panel stock-section">
         <h2>Trading volume</h2>
         <div class="ta-chart-wrap">
-            <canvas id="ta-volume-chart" class="ta-chart" role="img" aria-label="Historical trading volume chart"></canvas>
+            <div id="ta-volume-chart" class="ta-chart" role="img" aria-label="Historical trading volume chart"></div>
         </div>
         <p id="ta-volume-message" class="ta-muted">Waiting for trading volume.</p>
     </section>
@@ -255,6 +255,7 @@
     </section>
 </main>
 
+<script src="/vendor/lightweight-charts.standalone.production.js"></script>
 <script>
 "use strict";
 
@@ -267,6 +268,12 @@ let currentCurrency = "USD";
 let activeRequest = 0;
 let lastStockData = null;
 let resizeTimeout;
+
+let priceChart = null;
+let volumeChart = null;
+let candleSeries = null;
+let volumeSeries = null;
+let syncingCharts = false;
 
 function el(id) {
     return document.getElementById(id);
@@ -340,107 +347,192 @@ function clearIndicatorDisplays() {
     el("ta-alerts").replaceChildren();
 }
 
-function clearCanvas(id, text) {
-    const canvas = el(id);
-    const context = canvas.getContext("2d");
-    context.clearRect(0, 0, canvas.width, canvas.height);
-    if (id === "ta-price-chart") setText("ta-price-chart-message", text);
-    else setText("ta-volume-message", text);
-}
+function createCharts() {
+    const charts = window.LightweightCharts;
 
-function drawLineChart(canvasId, points, options = {}) {
-    const canvas = el(canvasId);
-    const context = canvas.getContext("2d");
-    const width = Math.max(280, Math.floor(canvas.getBoundingClientRect().width));
-    const height = 280;
-    const ratio = Math.max(1, window.devicePixelRatio || 1);
+    if (
+        !charts ||
+        typeof charts.createChart !== "function" ||
+        !charts.CandlestickSeries ||
+        !charts.HistogramSeries
+    ) {
+        throw new Error("Lightweight Charts 5 is unavailable or incompatible.");
+    }
 
-    canvas.width = Math.floor(width * ratio);
-    canvas.height = Math.floor(height * ratio);
-    canvas.style.height = `${height}px`;
-    context.setTransform(ratio, 0, 0, ratio, 0, 0);
-    context.clearRect(0, 0, width, height);
+    const priceContainer = el("ta-price-chart");
+    const volumeContainer = el("ta-volume-chart");
 
-    const valid = points.filter((p) => num(p.value) !== null);
+    if (!priceContainer || !volumeContainer) {
+        throw new Error("The price or volume chart container is missing.");
+    }
 
-    if (!valid.length) {
-        context.fillStyle = "#94a3b8";
-        context.font = "14px sans-serif";
-        context.fillText("No chart data available.", 12, 30);
+    if (priceChart && volumeChart) {
         return;
     }
 
-    const left = 68;
-    const right = width - 16;
-    const top = 20;
-    const bottom = height - 35;
-    const plotWidth = right - left;
-    const plotHeight = bottom - top;
+    const commonOptions = {
+        layout: {
+            background: {
+                type: charts.ColorType.Solid,
+                color: "#0b1120"
+            },
+            textColor: "#94a3b8",
+            fontFamily: "Inter, system-ui, sans-serif"
+        },
+        grid: {
+            vertLines: { color: "#202c3b" },
+            horzLines: { color: "#202c3b" }
+        },
+        crosshair: {
+            mode: charts.CrosshairMode.Normal
+        },
+        rightPriceScale: {
+            borderColor: "#344154"
+        },
+        timeScale: {
+            borderColor: "#344154",
+            timeVisible: false
+        }
+    };
 
-    let minimum = Math.min(...valid.map((p) => p.value));
-    let maximum = Math.max(...valid.map((p) => p.value));
+    priceChart = charts.createChart(priceContainer, {
+        ...commonOptions,
+        width: priceContainer.clientWidth,
+        height: priceContainer.clientHeight || 280
+    });
 
-    if (minimum === maximum) {
-        const pad = Math.abs(minimum) * .05 || 1;
-        minimum -= pad;
-        maximum += pad;
-    } else {
-        const pad = (maximum - minimum) * .08;
-        minimum -= pad;
-        maximum += pad;
-    }
+    candleSeries = priceChart.addSeries(
+        charts.CandlestickSeries,
+        {
+            upColor: "#34d399",
+            downColor: "#fb7185",
+            borderUpColor: "#34d399",
+            borderDownColor: "#fb7185",
+            wickUpColor: "#34d399",
+            wickDownColor: "#fb7185"
+        }
+    );
 
-    context.font = "11px sans-serif";
-    context.textBaseline = "middle";
+    volumeChart = charts.createChart(volumeContainer, {
+        ...commonOptions,
+        width: volumeContainer.clientWidth,
+        height: volumeContainer.clientHeight || 280,
+        rightPriceScale: {
+            borderColor: "#344154",
+            scaleMargins: {
+                top: 0.1,
+                bottom: 0
+            }
+        }
+    });
 
-    for (let i = 0; i <= 4; i++) {
-        const fraction = i / 4;
-        const y = top + fraction * plotHeight;
-        const value = maximum - fraction * (maximum - minimum);
+    volumeSeries = volumeChart.addSeries(
+        charts.HistogramSeries,
+        {
+            priceFormat: { type: "volume" },
+            priceScaleId: "",
+            lastValueVisible: false,
+            priceLineVisible: false
+        }
+    );
 
-        context.beginPath();
-        context.strokeStyle = "rgba(148,163,184,.2)";
-        context.moveTo(left, y);
-        context.lineTo(right, y);
-        context.stroke();
+    priceChart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+        if (!range || syncingCharts || !volumeChart) return;
 
-        context.fillStyle = "#94a3b8";
-        context.textAlign = "right";
-        context.fillText(fmtNum(value, 2), left - 8, y);
-    }
+        syncingCharts = true;
+        volumeChart.timeScale().setVisibleLogicalRange(range);
+        syncingCharts = false;
+    });
 
-    const x = (i) => valid.length === 1
-        ? left + plotWidth / 2
-        : left + i / (valid.length - 1) * plotWidth;
+    volumeChart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+        if (!range || syncingCharts || !priceChart) return;
 
-    const y = (v) => bottom - (v - minimum) / (maximum - minimum) * plotHeight;
+        syncingCharts = true;
+        priceChart.timeScale().setVisibleLogicalRange(range);
+        syncingCharts = false;
+    });
 
-    if (options.bars) {
-        const barWidth = Math.max(1, plotWidth / valid.length * .7);
-        valid.forEach((point, i) => {
-            const barHeight = Math.max(0, bottom - y(point.value));
-            context.fillStyle = options.color || "#34d399";
-            context.fillRect(x(i) - barWidth / 2, bottom - barHeight, barWidth, barHeight);
-        });
-    } else {
-        context.beginPath();
-        valid.forEach((point, i) => {
-            if (i === 0) context.moveTo(x(i), y(point.value));
-            else context.lineTo(x(i), y(point.value));
-        });
-        context.strokeStyle = options.color || "#8b7cff";
-        context.lineWidth = 2;
-        context.stroke();
-    }
-
-    context.fillStyle = "#94a3b8";
-    context.textBaseline = "top";
-    context.textAlign = "left";
-    context.fillText(valid[0].label || "", left, bottom + 10);
-    context.textAlign = "right";
-    context.fillText(valid[valid.length - 1].label || "", right, bottom + 10);
+    resizeCharts();
 }
 
+function renderCharts(history) {
+    if (!priceChart || !volumeChart) {
+        createCharts();
+    }
+
+    const validHistory = history
+        .filter((item) =>
+            typeof item.date === "string" &&
+            num(item.open) !== null &&
+            num(item.high) !== null &&
+            num(item.low) !== null &&
+            num(item.close) !== null
+        )
+        .slice()
+        .sort((a, b) => a.date.localeCompare(b.date));
+
+    const candles = validHistory.map((item) => ({
+        time: item.date,
+        open: item.open,
+        high: item.high,
+        low: item.low,
+        close: item.close
+    }));
+
+    const volumes = validHistory
+        .filter((item) => num(item.volume) !== null)
+        .map((item) => ({
+            time: item.date,
+            value: item.volume,
+            color: item.close >= item.open ? "#34d399" : "#fb7185"
+        }));
+
+    candleSeries.setData(candles);
+    volumeSeries.setData(volumes);
+
+    if (candles.length) {
+        priceChart.timeScale().fitContent();
+        volumeChart.timeScale().fitContent();
+
+        setText(
+            "ta-price-chart-message",
+            `${candles.length} daily candlesticks loaded.`
+        );
+        setText(
+            "ta-volume-message",
+            `${volumes.length} daily trading-volume records loaded.`
+        );
+    } else {
+        setText("ta-price-chart-message", "No daily price history is available.");
+        setText("ta-volume-message", "Trading volume is unavailable.");
+    }
+}
+
+function clearCharts(priceMessage, volumeMessage) {
+    if (candleSeries) candleSeries.setData([]);
+    if (volumeSeries) volumeSeries.setData([]);
+
+    setText("ta-price-chart-message", priceMessage);
+    setText("ta-volume-message", volumeMessage);
+}
+
+function resizeCharts() {
+    if (priceChart) {
+        const container = el("ta-price-chart");
+        priceChart.applyOptions({
+            width: container.clientWidth,
+            height: container.clientHeight || 280
+        });
+    }
+
+    if (volumeChart) {
+        const container = el("ta-volume-chart");
+        volumeChart.applyOptions({
+            width: container.clientWidth,
+            height: container.clientHeight || 280
+        });
+    }
+}
 function renderHistory(history) {
     const tbody = el("ta-history-body");
     tbody.replaceChildren();
@@ -824,27 +916,7 @@ function renderStock(data) {
     renderSignals(data);
     renderHistory(history);
 
-    drawLineChart("ta-price-chart", history.map((item) => ({
-        label: item.date,
-        value: item.close
-    })));
-
-    setText("ta-price-chart-message", history.length
-        ? `${history.length} daily price records loaded.`
-        : "No daily price history is available.");
-
-    const volumePoints = history.filter((item) =>
-        typeof item.date === "string" && num(item.volume) !== null
-    ).map((item) => ({ label: item.date, value: item.volume }));
-
-    drawLineChart("ta-volume-chart", volumePoints, {
-        color: "#34d399",
-        bars: true
-    });
-
-    setText("ta-volume-message", volumePoints.length
-        ? "Daily trading volume from the stock API."
-        : "Trading volume is unavailable.");
+    renderCharts(history);
 }
 
 async function loadStock(symbol) {
@@ -878,8 +950,7 @@ async function loadStock(symbol) {
         message.textContent = error instanceof Error ? error.message : "Unable to load stock data.";
         lastStockData = null;
         clearIndicatorDisplays();
-        clearCanvas("ta-price-chart", "Price history could not be loaded.");
-        clearCanvas("ta-volume-chart", "Trading volume could not be loaded.");
+        clearCharts("Price history could not be loaded.", "Trading volume could not be loaded.");
         setText("ta-company-name", "Company overview");
         setText("ta-company-details", "Company information unavailable.");
         setText("ta-price", "—");
@@ -917,20 +988,7 @@ form.addEventListener("submit", (event) => {
 window.addEventListener("resize", () => {
     clearTimeout(resizeTimeout);
     resizeTimeout = setTimeout(() => {
-        if (!lastStockData) return;
-        const history = Array.isArray(lastStockData.history) ? lastStockData.history : [];
-
-        drawLineChart("ta-price-chart", history.map((item) => ({
-            label: item.date,
-            value: item.close
-        })));
-
-        drawLineChart("ta-volume-chart", history.filter((item) =>
-            typeof item.date === "string" && num(item.volume) !== null
-        ).map((item) => ({
-            label: item.date,
-            value: item.volume
-        })), { color: "#34d399", bars: true });
+        resizeCharts();
     }, 200);
 });
 
