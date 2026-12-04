@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Professional stock trading workspace with interactive charts, market quotes and technical indicators.">
+    <meta name="theme-color" content="#0b1018">
+
+    <title>Trading Terminal — TaskSpace</title>
+
+    <link rel="stylesheet" href="/styles.css">
+    <link rel="stylesheet" href="/trading.css">
+
+    <script src="/vendor/lightweight-charts.standalone.production.js" defer></script>
+    <script src="/trading.js" defer></script>
+</head>
+
+<body class="trading-body">
+    <header class="trading-topbar">
+        <a class="trading-brand" href="/" aria-label="TaskSpace home">
+            <span class="trading-brand-icon">T</span>
+            <span>TaskSpace</span>
+            <span class="trading-brand-divider"></span>
+            <span class="trading-brand-section">Trading Terminal</span>
+        </a>
+
+        <nav class="trading-topnav" aria-label="Main navigation">
+            <a href="/stocks">Stock Dashboard</a>
+            <a href="/technical-analysis.html">Technical Analysis</a>
+            <a href="/">Workspace</a>
+        </nav>
+
+        <div class="trading-market-status">
+            <span class="trading-status-indicator"></span>
+            <span id="market-session-status">Market data connection</span>
+        </div>
+    </header>
+
+    <main class="trading-layout">
+        <section class="trading-toolbar" aria-label="Stock selection">
+            <div class="trading-symbol-search">
+                <label for="trading-symbol-input">Symbol</label>
+                <form id="trading-search-form">
+                    <input
+                        id="trading-symbol-input"
+                        name="symbol"
+                        type="text"
+                        value="AAPL"
+                        maxlength="20"
+                        autocomplete="off"
+                        spellcheck="false"
+                        placeholder="Search symbol (e.g. AAPL)"
+                        aria-label="Stock ticker symbol"
+                        required
+                    >
+                    <button type="submit" id="trading-search-button">Load</button>
+                </form>
+            </div>
+
+            <div class="trading-toolbar-actions">
+                <button type="button" id="trading-refresh-button">Refresh data</button>
+                <span id="trading-last-updated">Waiting for data</span>
+            </div>
+        </section>
+
+        <section class="trading-instrument" aria-labelledby="instrument-name">
+            <div class="trading-instrument-identity">
+                <div>
+                    <h1 id="instrument-name">Apple Inc.</h1>
+                    <p id="instrument-description">AAPL · Loading company information</p>
+                </div>
+                <span class="trading-data-badge" id="trading-data-badge">Awaiting data</span>
+            </div>
+
+            <div class="trading-instrument-price">
+                <strong id="instrument-price">—</strong>
+                <span id="instrument-change">Waiting for quote</span>
+                <small id="instrument-currency"></small>
+            </div>
+        </section>
+
+        <div class="trading-content-grid">
+            <aside class="trading-sidebar">
+                <section class="trading-panel watchlist-panel">
+                    <div class="trading-panel-heading">
+                        <h2>Watchlist</h2>
+                        <span>Quick access</span>
+                    </div>
+
+                    <div class="trading-watchlist-items" id="trading-watchlist">
+                        <button type="button" class="watchlist-symbol active" data-symbol="AAPL">
+                            <span>AAPL</span>
+                            <small>Apple</small>
+                        </button>
+                        <button type="button" class="watchlist-symbol" data-symbol="MSFT">
+                            <span>MSFT</span>
+                            <small>Microsoft</small>
+                        </button>
+                        <button type="button" class="watchlist-symbol" data-symbol="NVDA">
+                            <span>NVDA</span>
+                            <small>NVIDIA</small>
+                        </button>
+                        <button type="button" class="watchlist-symbol" data-symbol="AMZN">
+                            <span>AMZN</span>
+                            <small>Amazon</small>
+                        </button>
+                        <button type="button" class="watchlist-symbol" data-symbol="GOOGL">
+                            <span>GOOGL</span>
+                            <small>Alphabet</small>
+                        </button>
+                    </div>
+
+                    <p class="trading-panel-note">
+                        Select a symbol to load its available market data.
+                    </p>
+                </section>
+
+                <section class="trading-panel instrument-details-panel">
+                    <div class="trading-panel-heading">
+                        <h2>Instrument details</h2>
+                    </div>
+
+                    <dl class="trading-details-list">
+                        <div><dt>Exchange</dt><dd id="detail-exchange">—</dd></div>
+                        <div><dt>Industry</dt><dd id="detail-industry">—</dd></div>
+                        <div><dt>Country</dt><dd id="detail-country">—</dd></div>
+                        <div><dt>Market cap</dt><dd id="detail-market-cap">—</dd></div>
+                        <div><dt>52-week high</dt><dd id="detail-52-high">—</dd></div>
+                        <div><dt>52-week low</dt><dd id="detail-52-low">—</dd></div>
+                    </dl>
+                </section>
+            </aside>
+
+            <section class="trading-main-column">
+                <section class="trading-panel chart-panel">
+                    <div class="trading-panel-heading chart-heading">
+                        <div>
+                            <h2>Price chart</h2>
+                            <p id="chart-symbol-label">AAPL · Daily candles</p>
+                        </div>
+
+                        <div class="chart-interval-controls" role="group" aria-label="Candle interval">
+                            <button type="button" data-interval="1d" class="active" aria-pressed="true">1D</button>
+                            <button type="button" data-interval="1m" aria-pressed="false">1m</button>
+                            <button type="button" data-interval="5m" aria-pressed="false">5m</button>
+                            <button type="button" data-interval="15m" aria-pressed="false">15m</button>
+                            <button type="button" data-interval="1h" aria-pressed="false">1h</button>
+                        </div>
+
+                        <div class="chart-range-controls" role="group" aria-label="Chart date range">
+                            <button type="button" data-range="1M">1M</button>
+                            <button type="button" data-range="3M">3M</button>
+                            <button type="button" data-range="6M" class="active">6M</button>
+                            <button type="button" data-range="1Y">1Y</button>
+                            <button type="button" data-range="ALL">ALL</button>
+                        </div>
+                    </div>
+
+                    <div
+                        id="trading-chart-status"
+                        class="trading-chart-status"
+                        role="status"
+                        aria-live="polite"
+                    >
+                        Loading historical price data...
+                    </div>
+
+                    <div
+                        id="trading-price-chart"
+                        class="trading-price-chart"
+                        aria-label="Daily stock candlestick chart"
+                    ></div>
+
+                    <div class="trading-volume-heading">
+                        <span>Volume</span>
+                        <span id="trading-volume-value">—</span>
+                    </div>
+
+                    <div
+                        id="trading-volume-chart"
+                        class="trading-volume-chart"
+                        aria-label="Daily trading volume chart"
+                    ></div>
+
+                    <p class="trading-chart-disclaimer">
+                        Historical candles are daily data. Availability and delay depend on the market-data provider and account plan.
+                    </p>
+                </section>
+
+                <section class="trading-panel quote-panel">
+                    <div class="trading-panel-heading">
+                        <h2>Market quote</h2>
+                        <span id="quote-timestamp">—</span>
+                    </div>
+
+                    <div class="trading-quote-grid">
+                        <div><span>Open</span><strong id="quote-open">—</strong></div>
+                        <div><span>Previous close</span><strong id="quote-previous-close">—</strong></div>
+                        <div><span>Day high</span><strong id="quote-high">—</strong></div>
+                        <div><span>Day low</span><strong id="quote-low">—</strong></div>
+                    </div>
+                </section>
+            </section>
+
+            <aside class="trading-right-column">
+                <section class="trading-panel indicators-panel">
+                    <div class="trading-panel-heading">
+                        <h2>Technical indicators</h2>
+                    </div>
+
+                    <dl class="trading-details-list">
+                        <div><dt>RSI (14)</dt><dd id="indicator-rsi">—</dd></div>
+                        <div><dt>SMA (20)</dt><dd id="indicator-sma20">—</dd></div>
+                        <div><dt>SMA (50)</dt><dd id="indicator-sma50">—</dd></div>
+                        <div><dt>EMA (20)</dt><dd id="indicator-ema20">—</dd></div>
+                        <div><dt>MACD</dt><dd id="indicator-macd">—</dd></div>
+                        <div><dt>Signal</dt><dd id="indicator-signal">—</dd></div>
+                    </dl>
+                </section>
+
+                <section class="trading-panel fundamentals-panel">
+                    <div class="trading-panel-heading">
+                        <h2>Fundamentals</h2>
+                    </div>
+
+                    <dl class="trading-details-list">
+                        <div><dt>P/E ratio</dt><dd id="fundamental-pe">—</dd></div>
+                        <div><dt>EPS</dt><dd id="fundamental-eps">—</dd></div>
+                        <div><dt>Beta</dt><dd id="fundamental-beta">—</dd></div>
+                        <div><dt>ROE</dt><dd id="fundamental-roe">—</dd></div>
+                        <div><dt>Dividend yield</dt><dd id="fundamental-dividend">—</dd></div>
+                    </dl>
+                </section>
+
+                <section class="trading-panel data-source-panel">
+                    <div class="trading-panel-heading">
+                        <h2>Data status</h2>
+                    </div>
+
+                    <p id="trading-quote-source">Quote source: —</p>
+                    <p id="trading-history-source">History source: —</p>
+                    <p id="trading-data-note">Market data status will appear here.</p>
+                </section>
+            </aside>
+        </div>
+
+        <footer class="trading-footer">
+            <span>TaskSpace Trading Terminal</span>
+            <span>
+                Charts powered by
+                <a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer">TradingView Lightweight Charts</a>
+            </span>
+            <span>For informational purposes only. Not investment advice.</span>
+        </footer>
+    </main>
+</body>
+</html>

@@ -12,9 +12,12 @@ const MARKET_OVERVIEW_CACHE_TTL_MS = 45 * 1000;
 const MARKET_BREADTH_CACHE_TTL_MS = 60 * 1000;
 const MARKET_BREADTH_PAGE_SIZE = 250;
 const MARKET_BREADTH_MAX_SYMBOLS = 5000;
+const INTRADAY_CACHE_TTL_MS = 30 * 1000;
+const INTRADAY_MAX_CACHE_ENTRIES = 100;
 
 let marketBreadthCache = null;
 let marketBreadthInFlight = null;
+let intradayCache = new Map();
 
 const MARKET_OVERVIEW_INDICES = [
     { symbol: "^GSPC", name: "S&P 500", region: "United States" },
@@ -635,6 +638,51 @@ function metricValue(metrics, ...keys) {
     return null;
 }
 
+async function getYahooHistoricalCandles(symbol, from, to) {
+    const yahooFinance = new YahooFinance({
+        suppressNotices: ["yahooSurvey"]
+    });
+
+    const result = await yahooFinance.chart(symbol, {
+        period1: new Date(from * 1000),
+        period2: new Date(to * 1000),
+        interval: "1d"
+    });
+
+    return (Array.isArray(result?.quotes) ? result.quotes : [])
+        .map((quote) => {
+            const date = new Date(quote?.date);
+
+            const open = quote?.open;
+            const high = quote?.high;
+            const low = quote?.low;
+            const close = quote?.close;
+            const volume = quote?.volume;
+
+            if (
+                Number.isNaN(date.getTime()) ||
+                ![open, high, low, close, volume].every(Number.isFinite) ||
+                open <= 0 ||
+                high <= 0 ||
+                low <= 0 ||
+                close <= 0 ||
+                volume < 0
+            ) {
+                return null;
+            }
+
+            return {
+                date: date.toISOString().slice(0, 10),
+                open,
+                high,
+                low,
+                close,
+                volume
+            };
+        })
+        .filter(Boolean)
+        .sort((a, b) => a.date.localeCompare(b.date));
+}
 function calculateIndicators(candles) {
     const closes = candles.c;
 
@@ -970,6 +1018,171 @@ router.get("/market-breadth", async (req, res) => {
     }
 });
 // GET /api/stocks/AAPL
+// GET /api/stocks/intraday/AAPL?interval=5m
+router.get("/intraday/:symbol", async (req, res) => {
+    const symbol = normalizeSymbol(req.params.symbol);
+    const interval = typeof req.query.interval === "string"
+        ? req.query.interval.trim().toLowerCase()
+        : "5m";
+
+    const intervalSettings = {
+        "1m": {
+            yahooInterval: "1m",
+            lookbackSeconds: 7 * 24 * 60 * 60
+        },
+        "5m": {
+            yahooInterval: "5m",
+            lookbackSeconds: 60 * 24 * 60 * 60
+        },
+        "15m": {
+            yahooInterval: "15m",
+            lookbackSeconds: 60 * 24 * 60 * 60
+        },
+        "1h": {
+            yahooInterval: "60m",
+            lookbackSeconds: 60 * 24 * 60 * 60
+        }
+    };
+
+    if (!symbol) {
+        return res.status(400).json({
+            error: "Invalid ticker symbol."
+        });
+    }
+
+    const settings = intervalSettings[interval];
+
+    if (!settings) {
+        return res.status(400).json({
+            error: "Unsupported interval. Use 1m, 5m, 15m or 1h."
+        });
+    }
+
+    const cacheKey = `${symbol}:${interval}`;
+    const cached = intradayCache.get(cacheKey);
+
+    if (cached && cached.expiresAt > Date.now()) {
+        return res.json({
+            ...cached.data,
+            cached: true
+        });
+    }
+
+    const to = Math.floor(Date.now() / 1000);
+    const from = to - settings.lookbackSeconds;
+
+    let timeoutId;
+
+    try {
+        const yahooFinance = new YahooFinance({
+            suppressNotices: ["yahooSurvey"]
+        });
+
+        const result = await Promise.race([
+            yahooFinance.chart(symbol, {
+                period1: new Date(from * 1000),
+                period2: new Date(to * 1000),
+                interval: settings.yahooInterval
+            }),
+            new Promise((_, reject) => {
+                timeoutId = setTimeout(
+                    () => reject(new Error("Intraday data request timed out.")),
+                    10000
+                );
+            })
+        ]);
+
+        const quotes = Array.isArray(result?.quotes)
+            ? result.quotes
+            : [];
+
+        const history = quotes
+            .map((quote) => {
+                const date = new Date(quote?.date);
+                const open = quote?.open;
+                const high = quote?.high;
+                const low = quote?.low;
+                const close = quote?.close;
+                const volume = quote?.volume;
+
+                if (
+                    Number.isNaN(date.getTime()) ||
+                    ![open, high, low, close, volume].every(Number.isFinite) ||
+                    open <= 0 ||
+                    high <= 0 ||
+                    low <= 0 ||
+                    close <= 0 ||
+                    volume < 0 ||
+                    high < low ||
+                    high < Math.max(open, close) ||
+                    low > Math.min(open, close)
+                ) {
+                    return null;
+                }
+
+                return {
+                    time: Math.floor(date.getTime() / 1000),
+                    date: date.toISOString(),
+                    open,
+                    high,
+                    low,
+                    close,
+                    volume
+                };
+            })
+            .filter(Boolean)
+            .sort((a, b) => a.time - b.time);
+
+        if (history.length === 0) {
+            return res.status(502).json({
+                error: `Yahoo Finance returned no usable ${interval} candles for ${symbol}.`
+            });
+        }
+
+        const data = {
+            symbol,
+            interval,
+            history,
+            dataStatus: {
+                source: "Yahoo Finance intraday candles",
+                interval,
+                historyAvailable: true,
+                candleCount: history.length,
+                firstCandle: history[0].date,
+                latestCandle: history[history.length - 1].date,
+                note: "Intraday data is supplied by Yahoo Finance and may be delayed."
+            }
+        };
+
+        if (intradayCache.size >= INTRADAY_MAX_CACHE_ENTRIES) {
+            const oldestKey = intradayCache.keys().next().value;
+            if (oldestKey !== undefined) {
+                intradayCache.delete(oldestKey);
+            }
+        }
+
+        intradayCache.set(cacheKey, {
+            data,
+            expiresAt: Date.now() + INTRADAY_CACHE_TTL_MS
+        });
+
+        return res.json({
+            ...data,
+            cached: false
+        });
+    } catch (error) {
+        console.error(
+            `[stocks] Intraday data failed for ${symbol} (${interval}):`,
+            error.message
+        );
+
+        return res.status(502).json({
+            error: "Intraday market data is temporarily unavailable. Please try again."
+        });
+    } finally {
+        clearTimeout(timeoutId);
+    }
+});
 router.get("/:symbol", async (req, res, next) => {
     const symbol = normalizeSymbol(req.params.symbol);
 
@@ -1053,7 +1266,7 @@ router.get("/:symbol", async (req, res, next) => {
             Array.isArray(candles.v) &&
             candles.c.length > 0;
 
-        const history = validCandles
+        let history = validCandles
             ? candles.t.map((timestamp, index) => ({
                 date: new Date(timestamp * 1000).toISOString().slice(0, 10),
                 open: candles.o[index],
@@ -1063,6 +1276,45 @@ router.get("/:symbol", async (req, res, next) => {
                 volume: candles.v[index]
             }))
             : [];
+
+        let historySource = validCandles
+            ? "Finnhub daily candles"
+            : "Unavailable";
+
+        let historyError = validCandles
+            ? null
+            : candleUnavailableReason ||
+              "Finnhub returned no historical candle data for this symbol.";
+
+        if (!validCandles) {
+            let timeoutId;
+
+            try {
+                const yahooHistory = await Promise.race([
+                    getYahooHistoricalCandles(symbol, from, to),
+                    new Promise((_, reject) => {
+                        timeoutId = setTimeout(
+                            () => reject(new Error("Yahoo Finance request timed out.")),
+                            10000
+                        );
+                    })
+                ]);
+
+                if (yahooHistory.length > 0) {
+                    history = yahooHistory;
+                    historySource = "Yahoo Finance daily candles";
+                    historyError = null;
+                } else {
+                    historyError =
+                        "Neither Finnhub nor Yahoo Finance returned usable historical candles.";
+                }
+            } catch {
+                historyError =
+                    "Historical candles are unavailable from both Finnhub and Yahoo Finance.";
+            } finally {
+                clearTimeout(timeoutId);
+            }
+        }
 
         const metricData = metrics?.metric ?? {};
 
@@ -1145,8 +1397,10 @@ router.get("/:symbol", async (req, res, next) => {
 
             history,
 
-            indicators: validCandles
-                ? calculateIndicators(candles)
+            indicators: history.length > 0
+                ? calculateIndicators({
+                    c: history.map((item) => item.close)
+                })
                 : {
                     rsi14: null,
                     sma20: null,
@@ -1161,20 +1415,17 @@ router.get("/:symbol", async (req, res, next) => {
 
             dataStatus: {
                 quoteSource: "Finnhub",
-                historySource: validCandles
-                    ? "Finnhub daily candles"
-                    : "Unavailable",
+                historySource,
                 historyAvailable: history.length > 0,
-                historyError: validCandles
-                    ? null
-                    : candleUnavailableReason ||
-                      "Finnhub returned no historical candle data for this symbol.",
+                historyError,
                 quoteTimestamp: Number.isFinite(quote?.t)
                     ? new Date(quote.t * 1000).toISOString()
                     : null,
-                note: validCandles
-                    ? "Market data may be delayed or limited by your Finnhub plan."
-                    : "Quote and fundamental data may be available even when historical candles are restricted."
+                note: history.length > 0
+                    ? historySource === "Yahoo Finance daily candles"
+                        ? "Historical candles supplied by Yahoo Finance; quote and fundamental data supplied by Finnhub."
+                        : "Market data may be delayed or limited by your Finnhub plan."
+                    : "Quote and fundamental data may be available even when historical candles are unavailable."
             }
         });
     } catch (error) {
