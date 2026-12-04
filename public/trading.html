@@ -12,7 +12,7 @@
     <link rel="stylesheet" href="/trading.css">
 
     <script src="/vendor/lightweight-charts.standalone.production.js" defer></script>
-    <script src="/trading.js" defer></script>
+    <script type="module" src="/trading.js"></script>
 </head>
 
 <body class="trading-body">
@@ -31,7 +31,7 @@
         </nav>
 
         <div class="trading-market-status">
-            <span class="trading-status-indicator"></span>
+            <span class="trading-status-indicator" id="market-status-indicator" data-state="pending"></span>
             <span id="market-session-status">Market data connection</span>
         </div>
     </header>
@@ -63,7 +63,32 @@
             </div>
         </section>
 
-        <section class="trading-instrument" aria-labelledby="instrument-name">
+        <section class="trading-connection-panel" aria-label="Market data connection monitoring">
+            <div class="trading-connection-item">
+                <span>Market connection</span>
+                <strong id="market-connection-value">Waiting for data</strong>
+            </div>
+
+            <div class="trading-connection-item">
+                <span>Live quotes</span>
+                <strong id="market-quote-value">Waiting</strong>
+                <small id="market-quote-updated">No successful update yet</small>
+            </div>
+
+            <div class="trading-connection-item">
+                <span>Daily candles</span>
+                <strong id="market-daily-value">Waiting</strong>
+                <small id="market-daily-updated">No successful update yet</small>
+            </div>
+
+            <div class="trading-connection-item">
+                <span>Intraday candles</span>
+                <strong id="market-intraday-value">Waiting</strong>
+                <small id="market-intraday-updated">No successful update yet</small>
+            </div>
+        </section>
+
+        <section class="trading-instrument aria-labelledby="instrument-name">
             <div class="trading-instrument-identity">
                 <div>
                     <h1 id="instrument-name">Apple Inc.</h1>

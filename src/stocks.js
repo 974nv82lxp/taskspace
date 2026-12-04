@@ -14,10 +14,13 @@ const MARKET_BREADTH_PAGE_SIZE = 250;
 const MARKET_BREADTH_MAX_SYMBOLS = 5000;
 const INTRADAY_CACHE_TTL_MS = 30 * 1000;
 const INTRADAY_MAX_CACHE_ENTRIES = 100;
+const DAILY_CACHE_TTL_MS = 5 * 60 * 1000;
+const DAILY_MAX_CACHE_ENTRIES = 100;
 
 let marketBreadthCache = null;
 let marketBreadthInFlight = null;
 let intradayCache = new Map();
+let dailyCache = new Map();
 
 const MARKET_OVERVIEW_INDICES = [
     { symbol: "^GSPC", name: "S&P 500", region: "United States" },
@@ -516,11 +519,24 @@ export async function getFinnhubQuote(symbol) {
         throw error;
     }
 
+    const optionalNumber = (value) =>
+        value !== null &&
+        value !== undefined &&
+        Number.isFinite(Number(value))
+            ? Number(value)
+            : null;
+
     return {
         symbol: normalizedSymbol,
         price,
-        timestamp: Number.isFinite(quote?.t)
-            ? new Date(quote.t * 1000).toISOString()
+        change: optionalNumber(quote?.d),
+        changePercent: optionalNumber(quote?.dp),
+        open: optionalNumber(quote?.o),
+        previousClose: optionalNumber(quote?.pc),
+        high: optionalNumber(quote?.h),
+        low: optionalNumber(quote?.l),
+        timestamp: Number.isFinite(Number(quote?.t)) && Number(quote.t) > 0
+            ? new Date(Number(quote.t) * 1000).toISOString()
             : null
     };
 }
@@ -1017,6 +1033,44 @@ router.get("/market-breadth", async (req, res) => {
         });
     }
 });
+// GET /api/stocks/quote/AAPL
+router.get("/quote/:symbol", async (req, res) => {
+    const symbol = normalizeSymbol(req.params.symbol);
+
+    if (!symbol) {
+        return res.status(400).json({
+            error: "Invalid ticker symbol."
+        });
+    }
+
+    try {
+        const liveQuote = await getFinnhubQuote(symbol);
+
+        return res.json({
+            symbol: liveQuote.symbol,
+            quote: {
+                current: liveQuote.price,
+                change: liveQuote.change,
+                changePercent: liveQuote.changePercent,
+                open: liveQuote.open,
+                previousClose: liveQuote.previousClose,
+                high: liveQuote.high,
+                low: liveQuote.low,
+                timestamp: liveQuote.timestamp
+            },
+            quoteSource: "Finnhub"
+        });
+    } catch (error) {
+        console.error(
+            `[stocks] Live quote failed for ${symbol}:`,
+            error.message
+        );
+
+        return res.status(error.status || 502).json({
+            error: "Live quote data is temporarily unavailable. Please try again."
+        });
+    }
+});
 // GET /api/stocks/AAPL
 // GET /api/stocks/intraday/AAPL?interval=5m
 router.get("/intraday/:symbol", async (req, res) => {
@@ -1178,6 +1232,165 @@ router.get("/intraday/:symbol", async (req, res) => {
 
         return res.status(502).json({
             error: "Intraday market data is temporarily unavailable. Please try again."
+        });
+    } finally {
+        clearTimeout(timeoutId);
+    }
+});
+router.get("/daily/:symbol", async (req, res) => {
+    const symbol = normalizeSymbol(req.params.symbol);
+
+    if (!symbol) {
+        return res.status(400).json({
+            error: "Invalid ticker symbol."
+        });
+    }
+
+    const cached = dailyCache.get(symbol);
+
+    if (cached && cached.expiresAt > Date.now()) {
+        return res.json({
+            ...cached.data,
+            cached: true
+        });
+    }
+
+    const to = Math.floor(Date.now() / 1000);
+    const from = to - 200 * 24 * 60 * 60;
+
+    let history = [];
+    let historySource = null;
+    let timeoutId;
+
+    try {
+        // Prefer Finnhub, matching the existing daily history endpoint.
+        try {
+            const candles = await finnhubRequest("/stock/candle", {
+                symbol,
+                resolution: "D",
+                from,
+                to
+            });
+
+            const validCandles =
+                candles?.s === "ok" &&
+                Array.isArray(candles.t) &&
+                Array.isArray(candles.o) &&
+                Array.isArray(candles.h) &&
+                Array.isArray(candles.l) &&
+                Array.isArray(candles.c) &&
+                Array.isArray(candles.v) &&
+                candles.t.length > 0 &&
+                candles.t.length === candles.o.length &&
+                candles.t.length === candles.h.length &&
+                candles.t.length === candles.l.length &&
+                candles.t.length === candles.c.length &&
+                candles.t.length === candles.v.length;
+
+            if (validCandles) {
+                history = candles.t.map((timestamp, index) => ({
+                    date: new Date(timestamp * 1000).toISOString().slice(0, 10),
+                    open: candles.o[index],
+                    high: candles.h[index],
+                    low: candles.l[index],
+                    close: candles.c[index],
+                    volume: candles.v[index]
+                })).filter((candle) => {
+                    const values = [
+                        candle.open,
+                        candle.high,
+                        candle.low,
+                        candle.close,
+                        candle.volume
+                    ];
+
+                    return (
+                        Number.isFinite(new Date(candle.date).getTime()) &&
+                        values.every(Number.isFinite) &&
+                        candle.open > 0 &&
+                        candle.high > 0 &&
+                        candle.low > 0 &&
+                        candle.close > 0 &&
+                        candle.volume >= 0 &&
+                        candle.high >= candle.low &&
+                        candle.high >= Math.max(candle.open, candle.close) &&
+                        candle.low <= Math.min(candle.open, candle.close)
+                    );
+                });
+
+                if (history.length > 0) {
+                    historySource = "Finnhub daily candles";
+                }
+            }
+        } catch (error) {
+            console.warn(
+                `[stocks] Finnhub daily candles unavailable for ${symbol}; trying Yahoo Finance:`,
+                error.message
+            );
+        }
+
+        // Use Yahoo Finance if Finnhub did not provide usable candles.
+        if (history.length === 0) {
+            const yahooHistory = await Promise.race([
+                getYahooHistoricalCandles(symbol, from, to),
+                new Promise((_, reject) => {
+                    timeoutId = setTimeout(
+                        () => reject(new Error("Yahoo Finance daily request timed out.")),
+                        10000
+                    );
+                })
+            ]);
+
+            if (yahooHistory.length > 0) {
+                history = yahooHistory;
+                historySource = "Yahoo Finance daily candles";
+            }
+        }
+
+        if (history.length === 0) {
+            return res.status(502).json({
+                error: `Daily historical candles are unavailable for ${symbol}.`
+            });
+        }
+
+        const data = {
+            symbol,
+            history,
+            dataStatus: {
+                source: historySource,
+                historyAvailable: true,
+                candleCount: history.length,
+                firstCandle: history[0].date,
+                latestCandle: history[history.length - 1].date,
+                note: "Daily historical candles may be delayed."
+            }
+        };
+
+        if (dailyCache.size >= DAILY_MAX_CACHE_ENTRIES) {
+            const oldestKey = dailyCache.keys().next().value;
+
+            if (oldestKey !== undefined) {
+                dailyCache.delete(oldestKey);
+            }
+        }
+
+        dailyCache.set(symbol, {
+            data,
+            expiresAt: Date.now() + DAILY_CACHE_TTL_MS
+        });
+
+        return res.json({
+            ...data,
+            cached: false
+        });
+    } catch (error) {
+        console.error(
+            `[stocks] Daily candles failed for ${symbol}:`,
+            error.message
+        );
+
+        return res.status(502).json({
+            error: "Daily historical data is temporarily unavailable. Please try again."
         });
     } finally {
         clearTimeout(timeoutId);

@@ -658,3 +658,72 @@
         height: 280px;
     }
 }
+
+
+/* Market data connection monitoring */
+.trading-connection-panel {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+    margin-bottom: 18px;
+}
+
+.trading-connection-item {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+    padding: 13px 16px;
+    border: 1px solid var(--trade-border);
+    border-radius: 8px;
+    background: var(--trade-panel, #151c27);
+}
+
+.trading-connection-item > span {
+    color: var(--trade-muted);
+    font-size: 11px;
+}
+
+.trading-connection-item strong {
+    color: var(--trade-text, #e8edf5);
+    font-size: 13px;
+    font-weight: 650;
+}
+
+.trading-connection-item small {
+    overflow-wrap: anywhere;
+    color: var(--trade-muted);
+    font-size: 10px;
+}
+
+.trading-status-indicator[data-state="connected"] {
+    background: #35b879;
+    box-shadow: 0 0 9px #35b87955;
+}
+
+.trading-status-indicator[data-state="delayed"] {
+    background: #e0aa4e;
+    box-shadow: 0 0 9px #e0aa4e55;
+}
+.trading-status-indicator[data-state="degraded"] {
+    background: #e0aa4e;
+    box-shadow: 0 0 9px #e0aa4e55;
+}
+
+.trading-status-indicator[data-state="disconnected"],
+.trading-status-indicator[data-state="error"] {
+    background: #e05c65;
+    box-shadow: 0 0 9px #e05c6555;
+}
+
+@media (max-width: 900px) {
+    .trading-connection-panel {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 480px) {
+    .trading-connection-panel {
+        grid-template-columns: 1fr;
+    }
+}

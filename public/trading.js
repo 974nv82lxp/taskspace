@@ -1,3 +1,5 @@
+import { getFeedStatus, getMarketConnectionStatus } from "./market-connection.js";
+
 (() => {
     "use strict";
 
@@ -7,10 +9,22 @@
         symbol: "AAPL",
         range: "6M",
         interval: "1d",
+        currency: "USD",
         history: [],
         intradayHistory: [],
         requestId: 0,
         intradayRequestId: 0,
+        liveRefreshTimer: null,
+        liveRefreshInFlight: false,
+        lastDailyRefreshAt: 0,
+        liveQuote: null,
+        marketMonitor: {
+            quote: { updatedAt: 0, failures: 0, error: "" },
+            daily: { updatedAt: 0, failures: 0, error: "" },
+            intraday: { updatedAt: 0, failures: 0, error: "" },
+            lastSuccessAt: 0,
+            consecutiveFailures: 0
+        },
         priceChart: null,
         volumeChart: null,
         candleSeries: null,
@@ -116,6 +130,91 @@
 
         badge.textContent = message;
         badge.dataset.state = type;
+    }
+
+    function renderMarketMonitor() {
+        const monitor = state.marketMonitor;
+        const now = Date.now();
+
+        const items = [
+            {
+                key: "quote",
+                valueId: "market-quote-value",
+                updatedId: "market-quote-updated",
+                staleAfter: 90000
+            },
+            {
+                key: "daily",
+                valueId: "market-daily-value",
+                updatedId: "market-daily-updated",
+                staleAfter: 10 * 60 * 1000
+            },
+            {
+                key: "intraday",
+                valueId: "market-intraday-value",
+                updatedId: "market-intraday-updated",
+                staleAfter: 90000
+            }
+        ];
+
+        for (const item of items) {
+            const inUse = item.key === "quote" ||
+                (state.interval === "1d" && item.key === "daily") ||
+                (state.interval !== "1d" && item.key === "intraday");
+
+            const data = monitor[item.key];
+
+            if (!inUse) {
+                setText(item.valueId, "Not in use");
+                setText(item.updatedId, "Not required for selected interval");
+                continue;
+            }
+
+            const label = getFeedStatus(data, item.staleAfter, now);
+
+            setText(item.valueId, label);
+
+            setText(
+                item.updatedId,
+                data.updatedAt
+                    ? `Last success ${new Date(data.updatedAt).toLocaleTimeString()}${data.error ? ` · Error: ${data.error}` : ""}`
+                    : (data.error ? `Error: ${data.error}` : "No successful update yet")
+            );
+        }
+
+        const connectionStatus = getMarketConnectionStatus(monitor, now, state.interval);
+
+        setText("market-connection-value", connectionStatus.label);
+        setText("market-session-status", connectionStatus.label);
+
+        const indicator = $("market-status-indicator");
+        if (indicator) {
+            indicator.dataset.state = connectionStatus.state;
+        }
+    }
+    function recordMarketSuccess(type) {
+        const item = state.marketMonitor[type];
+        if (!item) return;
+
+        item.updatedAt = Date.now();
+        item.failures = 0;
+        item.error = "";
+
+        state.marketMonitor.lastSuccessAt = item.updatedAt;
+        state.marketMonitor.consecutiveFailures = 0;
+
+        renderMarketMonitor();
+    }
+
+    function recordMarketFailure(type, error) {
+        const item = state.marketMonitor[type];
+        if (!item) return;
+
+        item.failures += 1;
+        item.error = String(error?.message || error || "Unknown error").replace(/\s+/g, " ").slice(0, 120);
+        state.marketMonitor.consecutiveFailures += 1;
+
+        renderMarketMonitor();
     }
 
     function updateWatchlist() {
@@ -286,8 +385,13 @@
         return history.filter((item) => item.date >= cutoffDate);
     }
 
-    function renderCharts() {
+    function renderCharts(options = {}) {
         if (!state.candleSeries || !state.volumeSeries) return;
+
+        const preserveViewport = options.preserveViewport === true;
+        const visibleRange = preserveViewport
+            ? state.priceChart.timeScale().getVisibleLogicalRange()
+            : null;
 
         if (elements.rangeControls) {
             elements.rangeControls.hidden = state.interval !== "1d";
@@ -330,8 +434,12 @@
             state.candleSeries.setData(candles);
             state.volumeSeries.setData(volumes);
 
-            state.priceChart.timeScale().fitContent();
-            state.volumeChart.timeScale().fitContent();
+            if (visibleRange) {
+                state.priceChart.timeScale().setVisibleLogicalRange(visibleRange);
+            } else {
+                state.priceChart.timeScale().fitContent();
+                state.volumeChart.timeScale().fitContent();
+            }
 
             setStatus(
                 `${filtered.length} daily candles displayed. Historical data may be delayed.`,
@@ -379,8 +487,12 @@
         state.candleSeries.setData(candles);
         state.volumeSeries.setData(volumes);
 
-        state.priceChart.timeScale().fitContent();
-        state.volumeChart.timeScale().fitContent();
+        if (visibleRange) {
+            state.priceChart.timeScale().setVisibleLogicalRange(visibleRange);
+        } else {
+            state.priceChart.timeScale().fitContent();
+            state.volumeChart.timeScale().fitContent();
+        }
 
         setStatus(
             `${history.length.toLocaleString()} ${state.interval} candles displayed. Intraday data may be delayed.`,
@@ -396,6 +508,7 @@
         const quote = data.quote || {};
         const company = data.company || {};
         const currency = company.currency || "USD";
+        state.currency = currency;
 
         setText("instrument-name", company.name || data.symbol);
         setText(
@@ -455,6 +568,67 @@
         setText("chart-symbol-label", data.symbol);
     }
 
+    function renderLiveQuote(data) {
+        if (!data || data.symbol !== state.symbol || !data.quote) return;
+
+        state.liveQuote = data;
+
+        const quote = data.quote;
+        const currency = state.currency || "USD";
+
+        setText("instrument-price", formatPrice(quote.current, currency));
+
+        const change = number(quote.change);
+        const changePercent = number(quote.changePercent);
+
+        let changeText = "Change unavailable";
+        if (change !== null || changePercent !== null) {
+            const sign = change !== null && change > 0 ? "+" : "";
+            const amount = change !== null
+                ? `${sign}${change.toFixed(2)}`
+                : "—";
+
+            changeText = `${amount} (${formatPercent(changePercent)})`;
+        }
+
+        setText("instrument-change", changeText);
+
+        const changeElement = $("instrument-change");
+        if (changeElement) {
+            changeElement.classList.toggle("positive", change > 0);
+            changeElement.classList.toggle("negative", change < 0);
+        }
+
+        setText("quote-timestamp", formatTimestamp(quote.timestamp));
+        setText("quote-open", formatPrice(quote.open, currency));
+        setText("quote-previous-close", formatPrice(quote.previousClose, currency));
+        setText("quote-high", formatPrice(quote.high, currency));
+        setText("quote-low", formatPrice(quote.low, currency));
+
+        if (state.interval === "1d" && state.history.length && quote.timestamp) {
+            const quoteDate = new Date(quote.timestamp).toISOString().slice(0, 10);
+            const latest = state.history[state.history.length - 1];
+
+            if (latest.date === quoteDate) {
+                latest.close = quote.current;
+
+                if (number(quote.high) !== null) {
+                    latest.high = Math.max(latest.high, quote.high);
+                }
+
+                if (number(quote.low) !== null) {
+                    latest.low = Math.min(latest.low, quote.low);
+                }
+
+                renderCharts({ preserveViewport: true });
+            }
+        }
+
+        setText(
+            "trading-last-updated",
+            `Live quote updated ${new Date().toLocaleTimeString()}`
+        );
+    }
     function renderIndicators(data) {
         const indicators = data.indicators || {};
         const macd = indicators.macd || {};
@@ -559,14 +733,16 @@
             .sort((a, b) => a.time - b.time);
     }
 
-    async function loadIntraday(symbol) {
+    async function loadIntraday(symbol, options = {}) {
+        const silent = options.silent === true;
         const currentRequest = ++state.intradayRequestId;
         const interval = state.interval;
 
-        state.intradayHistory = [];
-
-        setStatus(`Loading ${interval} candles for ${symbol}...`, "normal");
-        setText("chart-symbol-label", `${symbol} · ${interval} candles`);
+        if (!silent) {
+            state.intradayHistory = [];
+            setStatus(`Loading ${interval} candles for ${symbol}...`, "normal");
+            setText("chart-symbol-label", `${symbol} · ${interval} candles`);
+        }
 
         try {
             const response = await fetch(
@@ -580,7 +756,11 @@
                 }
             );
 
-            if (currentRequest !== state.intradayRequestId) return;
+            if (
+                currentRequest !== state.intradayRequestId ||
+                symbol !== state.symbol ||
+                interval !== state.interval
+            ) return;
 
             if (response.status === 401 || response.status === 403) {
                 throw new Error("Your session has expired. Please log in again.");
@@ -603,29 +783,40 @@
 
             if (currentRequest !== state.intradayRequestId) return;
 
-            state.intradayHistory = validateIntradayHistory(payload.history);
+            const history = validateIntradayHistory(payload.history);
 
-            if (!state.intradayHistory.length) {
+            if (!history.length) {
                 throw new Error("No valid intraday candles were returned.");
             }
 
-            renderCharts();
+            state.intradayHistory = history;
+            recordMarketSuccess("intraday");
+            renderCharts({ preserveViewport: silent });
 
             setText(
                 "trading-history-source",
                 payload.dataStatus?.source || "Yahoo Finance intraday candles"
             );
 
-            setBadge("Intraday data loaded", "success");
+            if (!silent) {
+                setBadge("Intraday data loaded", "success");
+                setText(
+                    "trading-last-updated",
+                    `Updated ${new Date().toLocaleTimeString()}`
+                );
+            }
 
-            setText(
-                "trading-last-updated",
-                `Updated ${new Date().toLocaleTimeString()}`
-            );
+            return true;
         } catch (error) {
-            if (currentRequest !== state.intradayRequestId) return;
+            if (currentRequest !== state.intradayRequestId) return false;
 
+            recordMarketFailure("intraday", error);
             console.error("Intraday chart error:", error);
+
+            if (silent) {
+                setBadge("Live update delayed", "warning");
+                return false;
+            }
 
             state.intradayHistory = [];
             renderCharts();
@@ -638,6 +829,8 @@
                     : "Unable to load intraday market data.",
                 "error"
             );
+
+            return false;
         }
     }
     async function loadSymbol(symbol) {
@@ -649,6 +842,7 @@
         }
 
         state.symbol = normalized;
+        state.liveQuote = null;
         state.requestId += 1;
         state.intradayRequestId += 1;
 
@@ -694,6 +888,11 @@
             }
 
             state.history = validateHistory(payload.history);
+            state.lastDailyRefreshAt = Date.now();
+
+            if (state.history.length) {
+                recordMarketSuccess("daily");
+            }
 
             renderQuote(payload);
             renderIndicators(payload);
@@ -738,7 +937,183 @@
         }
     }
 
+    function scheduleLiveRefresh() {
+        renderMarketMonitor();
+
+        if (state.liveRefreshTimer !== null) {
+            clearTimeout(state.liveRefreshTimer);
+        }
+
+        state.liveRefreshTimer = setTimeout(() => {
+            state.liveRefreshTimer = null;
+            void refreshMarketData();
+        }, 30000);
+    }
+
+    async function refreshMarketData() {
+        if (state.liveRefreshInFlight) return;
+
+        if (document.hidden) {
+            scheduleLiveRefresh();
+            return;
+        }
+
+        state.liveRefreshInFlight = true;
+        const symbol = state.symbol;
+        const interval = state.interval;
+
+        try {
+            try {
+                const response = await fetch(
+                    `/api/stocks/quote/${encodeURIComponent(symbol)}`,
+                    {
+                        method: "GET",
+                        credentials: "same-origin",
+                        headers: {
+                            Accept: "application/json"
+                        }
+                    }
+                );
+
+                if (symbol !== state.symbol) return;
+
+                if (response.status === 401 || response.status === 403) {
+                    throw new Error("Your session has expired. Please log in again.");
+                }
+
+                const payload = await response.json().catch(() => ({}));
+
+                if (!response.ok) {
+                    throw new Error(
+                        payload.error || `Live quote request failed (${response.status}).`
+                    );
+                }
+
+                if (
+                    payload.symbol !== symbol ||
+                    !payload.quote ||
+                    number(payload.quote.current) === null ||
+                    number(payload.quote.current) <= 0
+                ) {
+                    throw new Error("The server returned an invalid live quote.");
+                }
+
+                if (symbol === state.symbol) {
+                    renderLiveQuote(payload);
+                    recordMarketSuccess("quote");
+                }
+            } catch (error) {
+                if (symbol === state.symbol) {
+                    recordMarketFailure("quote", error);
+                    console.warn("Live quote refresh delayed:", error);
+                    setBadge("Live update delayed", "warning");
+                }
+            }
+
+            if (
+                symbol === state.symbol &&
+                interval === state.interval &&
+                interval === "1d" &&
+                Date.now() - state.lastDailyRefreshAt >= 5 * 60 * 1000
+            ) {
+                try {
+                    const response = await fetch(
+                        `/api/stocks/daily/${encodeURIComponent(symbol)}`,
+                        {
+                            method: "GET",
+                            credentials: "same-origin",
+                            headers: {
+                                Accept: "application/json"
+                            }
+                        }
+                    );
+
+                    if (symbol !== state.symbol || interval !== state.interval) {
+                        return;
+                    }
+
+                    if (response.status === 401 || response.status === 403) {
+                        throw new Error("Your session has expired. Please log in again.");
+                    }
+
+                    const payload = await response.json().catch(() => ({}));
+
+                    if (!response.ok) {
+                        throw new Error(
+                            payload.error || `Daily candle refresh failed (${response.status}).`
+                        );
+                    }
+
+                    if (
+                        payload.symbol !== symbol ||
+                        !Array.isArray(payload.history)
+                    ) {
+                        throw new Error("The server returned invalid daily candle data.");
+                    }
+
+                    const refreshedHistory = validateHistory(payload.history);
+
+                    if (!refreshedHistory.length) {
+                        throw new Error("No daily candles were returned.");
+                    }
+
+                    if (symbol === state.symbol && interval === state.interval) {
+                        state.history = refreshedHistory;
+                        state.lastDailyRefreshAt = Date.now();
+                        recordMarketSuccess("daily");
+
+                        renderCharts({ preserveViewport: true });
+
+                        // Reapply the latest quote to today's candle if available.
+                        if (state.liveQuote) {
+                            renderLiveQuote(state.liveQuote);
+                        }
+
+                        setText(
+                            "trading-last-updated",
+                            `Daily candles updated ${new Date().toLocaleTimeString()}`
+                        );
+                    }
+                } catch (error) {
+                    if (symbol === state.symbol && interval === state.interval) {
+                        recordMarketFailure("daily", error);
+                        console.warn("Daily candle refresh delayed:", error);
+                        setBadge("Live update delayed", "warning");
+                    }
+                }
+            }
+
+            if (
+                symbol === state.symbol &&
+                interval === state.interval &&
+                interval !== "1d"
+            ) {
+                await loadIntraday(symbol, { silent: true });
+            }
+        } finally {
+            state.liveRefreshInFlight = false;
+            scheduleLiveRefresh();
+        }
+    }
     function bindEvents() {
+        document.addEventListener("visibilitychange", () => {
+            if (!document.hidden) {
+                if (state.liveRefreshTimer !== null) {
+                    clearTimeout(state.liveRefreshTimer);
+                    state.liveRefreshTimer = null;
+                }
+
+                void refreshMarketData();
+            }
+        });
+
+        window.addEventListener("pagehide", () => {
+            if (state.liveRefreshTimer !== null) {
+                clearTimeout(state.liveRefreshTimer);
+                state.liveRefreshTimer = null;
+            }
+        });
+
         if (elements.searchForm) {
             elements.searchForm.addEventListener("submit", (event) => {
                 event.preventDefault();
@@ -770,6 +1145,7 @@
                 }
 
                 state.interval = interval;
+                renderMarketMonitor();
 
                 document.querySelectorAll("[data-interval]").forEach((item) => {
                     const active = item.dataset.interval === interval;
@@ -820,6 +1196,7 @@
 
         updateWatchlist();
         loadSymbol(state.symbol);
+        scheduleLiveRefresh();
     }
 
     if (document.readyState === "loading") {
