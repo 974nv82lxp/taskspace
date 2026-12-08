@@ -809,6 +809,87 @@ test("TaskSpace backend integration and security checks", async (t) => {
         assert.equal(portfolio.positionCount, 0);
         assert.deepEqual(portfolio.positions, []);
     });
+
+
+    await t.test("Concurrent duplicate paper orders execute only once", async () => {
+        const orderRequest = () => request("/api/paper-trading/orders", {
+            method: "POST",
+            cookie: cookieA,
+            body: JSON.stringify({
+                symbol: "MSFT",
+                side: "BUY",
+                quantity: 3,
+                clientOrderId: "paper-concurrent-user-a-01"
+            })
+        });
+
+        const results = await Promise.all([
+            orderRequest(),
+            orderRequest()
+        ]);
+
+        assert.ok(
+            results.every((result) =>
+                result.status === 200 || result.status === 201
+            ),
+            JSON.stringify(results.map((result) => ({
+                status: result.status,
+                data: result.data
+            })))
+        );
+
+        assert.equal(
+            results.filter((result) => result.status === 201).length,
+            1
+        );
+
+        assert.equal(
+            results.filter((result) => result.data.duplicate === true).length,
+            1
+        );
+
+        const account = await request("/api/paper-trading/account", {
+            cookie: cookieA
+        });
+
+        assert.equal(account.data.account.cashBalance, 98650);
+
+        const positions = await request("/api/paper-trading/positions", {
+            cookie: cookieA
+        });
+
+        const msftPosition = positions.data.positions.find(
+            (position) => position.symbol === "MSFT"
+        );
+
+        assert.ok(msftPosition);
+        assert.equal(msftPosition.quantity, 3);
+
+        const orders = await request("/api/paper-trading/orders", {
+            cookie: cookieA
+        });
+
+        assert.equal(
+            orders.data.orders.filter(
+                (order) =>
+                    order.client_order_id === "paper-concurrent-user-a-01"
+            ).length,
+            1
+        );
+
+        const transactions = await request("/api/paper-trading/transactions", {
+            cookie: cookieA
+        });
+
+        assert.equal(
+            transactions.data.transactions.filter(
+                (transaction) =>
+                    transaction.symbol === "MSFT"
+            ).length,
+            1
+        );
+    });
+
     await t.test("Stock alert history is authenticated, private, ordered, and limited", async () => {
         const unauthenticated = await request("/api/stock-alerts/history");
         assert.equal(unauthenticated.status, 401);
@@ -1197,4 +1278,3 @@ after(async () => {
         }
     }
 });
-
