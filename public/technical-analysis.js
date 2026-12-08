@@ -1,3 +1,5 @@
+import { calculateBollingerBands } from "./bollinger-bands.js";
+
 import {
     getIndicatorValues,
     calculateTradingSignal
@@ -27,6 +29,8 @@ let candleSeries = null;
 let sma20Series = null;
 let sma50Series = null;
 let ema20Series = null;
+let bollingerUpperSeries = null;
+let bollingerLowerSeries = null;
 let volumeSeries = null;
 let syncingCharts = false;
 
@@ -477,6 +481,20 @@ function createCharts() {
         priceLineVisible: false
     });
 
+    bollingerUpperSeries = priceChart.addSeries(charts.LineSeries, {
+        color: "#2dd4bf",
+        lineWidth: 1,
+        title: "BB Upper",
+        priceLineVisible: false
+    });
+
+    bollingerLowerSeries = priceChart.addSeries(charts.LineSeries, {
+        color: "#2dd4bf",
+        lineWidth: 1,
+        title: "BB Lower",
+        priceLineVisible: false
+    });
+
     el("ta-toggle-sma20").addEventListener("change", (event) => {
         sma20Series.applyOptions({ visible: event.target.checked });
     });
@@ -487,6 +505,12 @@ function createCharts() {
 
     el("ta-toggle-ema20").addEventListener("change", (event) => {
         ema20Series.applyOptions({ visible: event.target.checked });
+    });
+
+    el("ta-toggle-bollinger").addEventListener("change", (event) => {
+        const visible = event.target.checked;
+        bollingerUpperSeries.applyOptions({ visible });
+        bollingerLowerSeries.applyOptions({ visible });
     });
 
     volumeChart = charts.createChart(volumeContainer, {
@@ -559,6 +583,19 @@ function renderCharts(history) {
     const sma50 = [];
     const ema20 = [];
 
+    const closes = validHistory.map((item) => Number(item.close));
+    const bollingerBands = calculateBollingerBands(closes, 20, 2);
+
+    const bollingerUpper = bollingerBands.map((band) => ({
+        time: validHistory[band.index].date,
+        value: band.upper
+    }));
+
+    const bollingerLower = bollingerBands.map((band) => ({
+        time: validHistory[band.index].date,
+        value: band.lower
+    }));
+
     const emaPeriod = 20;
     const emaMultiplier = 2 / (emaPeriod + 1);
     let previousEma20 = null;
@@ -610,6 +647,8 @@ function renderCharts(history) {
     sma20Series.setData(sma20);
     sma50Series.setData(sma50);
     ema20Series.setData(ema20);
+    bollingerUpperSeries.setData(bollingerUpper);
+    bollingerLowerSeries.setData(bollingerLower);
     volumeSeries.setData(volumes);
 
     if (candles.length) {
@@ -635,6 +674,8 @@ function clearCharts(priceMessage, volumeMessage) {
     if (sma20Series) sma20Series.setData([]);
     if (sma50Series) sma50Series.setData([]);
     if (ema20Series) ema20Series.setData([]);
+    if (bollingerUpperSeries) bollingerUpperSeries.setData([]);
+    if (bollingerLowerSeries) bollingerLowerSeries.setData([]);
     if (volumeSeries) volumeSeries.setData([]);
 
     setText("ta-price-chart-message", priceMessage);
