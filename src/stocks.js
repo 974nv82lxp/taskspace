@@ -699,7 +699,7 @@ async function getYahooHistoricalCandles(symbol, from, to) {
         .filter(Boolean)
         .sort((a, b) => a.date.localeCompare(b.date));
 }
-function calculateIndicators(candles) {
+export function calculateIndicators(candles) {
     const closes = candles.c;
 
     return {
@@ -1237,22 +1237,14 @@ router.get("/intraday/:symbol", async (req, res) => {
         clearTimeout(timeoutId);
     }
 });
-router.get("/daily/:symbol", async (req, res) => {
-    const symbol = normalizeSymbol(req.params.symbol);
-
-    if (!symbol) {
-        return res.status(400).json({
-            error: "Invalid ticker symbol."
-        });
-    }
-
+async function fetchDailyTechnicalData(symbol) {
     const cached = dailyCache.get(symbol);
 
     if (cached && cached.expiresAt > Date.now()) {
-        return res.json({
+        return {
             ...cached.data,
             cached: true
-        });
+        };
     }
 
     const to = Math.floor(Date.now() / 1000);
@@ -1348,9 +1340,7 @@ router.get("/daily/:symbol", async (req, res) => {
         }
 
         if (history.length === 0) {
-            return res.status(502).json({
-                error: `Daily historical candles are unavailable for ${symbol}.`
-            });
+            throw new Error(`Daily historical candles are unavailable for ${symbol}.`);
         }
 
         const data = {
@@ -1379,23 +1369,51 @@ router.get("/daily/:symbol", async (req, res) => {
             expiresAt: Date.now() + DAILY_CACHE_TTL_MS
         });
 
-        return res.json({
+        return {
             ...data,
             cached: false
-        });
+        };
+    } finally {
+        if (timeoutId) {
+            clearTimeout(timeoutId);
+        }
+    }
+}
+
+export async function getDailyTechnicalData(value) {
+    const symbol = normalizeSymbol(value);
+
+    if (!symbol) {
+        const error = new Error("Invalid ticker symbol.");
+        error.status = 400;
+        throw error;
+    }
+
+    return fetchDailyTechnicalData(symbol);
+}
+
+router.get("/daily/:symbol", async (req, res) => {
+    try {
+        const data = await getDailyTechnicalData(req.params.symbol);
+        return res.json(data);
     } catch (error) {
+        if (error.status === 400) {
+            return res.status(400).json({
+                error: "Invalid ticker symbol."
+            });
+        }
+
         console.error(
-            `[stocks] Daily candles failed for ${symbol}:`,
+            `[stocks] Daily candles failed for ${String(req.params.symbol).toUpperCase()}:`,
             error.message
         );
 
         return res.status(502).json({
             error: "Daily historical data is temporarily unavailable. Please try again."
         });
-    } finally {
-        clearTimeout(timeoutId);
     }
 });
+
 router.get("/:symbol", async (req, res, next) => {
     const symbol = normalizeSymbol(req.params.symbol);
 

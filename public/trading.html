@@ -10,6 +10,7 @@
 
     <link rel="stylesheet" href="/styles.css">
     <link rel="stylesheet" href="/trading.css">
+    <link rel="stylesheet" href="/trading-signal-notifications.css">
 
     <script src="/vendor/lightweight-charts.standalone.production.js" defer></script>
     <script type="module" src="/trading.js"></script>
@@ -88,7 +89,7 @@
             </div>
         </section>
 
-        <section class="trading-instrument aria-labelledby="instrument-name">
+        <section class="trading-instrument" aria-labelledby="instrument-name">
             <div class="trading-instrument-identity">
                 <div>
                     <h1 id="instrument-name">Apple Inc.</h1>
@@ -112,31 +113,28 @@
                         <span>Quick access</span>
                     </div>
 
-                    <div class="trading-watchlist-items" id="trading-watchlist">
-                        <button type="button" class="watchlist-symbol active" data-symbol="AAPL">
-                            <span>AAPL</span>
-                            <small>Apple</small>
-                        </button>
-                        <button type="button" class="watchlist-symbol" data-symbol="MSFT">
-                            <span>MSFT</span>
-                            <small>Microsoft</small>
-                        </button>
-                        <button type="button" class="watchlist-symbol" data-symbol="NVDA">
-                            <span>NVDA</span>
-                            <small>NVIDIA</small>
-                        </button>
-                        <button type="button" class="watchlist-symbol" data-symbol="AMZN">
-                            <span>AMZN</span>
-                            <small>Amazon</small>
-                        </button>
-                        <button type="button" class="watchlist-symbol" data-symbol="GOOGL">
-                            <span>GOOGL</span>
-                            <small>Alphabet</small>
-                        </button>
-                    </div>
+                    <form class="watchlist-add-form" id="watchlist-add-form">
+                        <label class="visually-hidden" for="watchlist-symbol-input">Ticker symbol</label>
+                        <input
+                            id="watchlist-symbol-input"
+                            type="text"
+                            maxlength="20"
+                            placeholder="Add ticker, e.g. TSLA"
+                            autocomplete="off"
+                            spellcheck="false"
+                            required
+                        >
+                        <button type="submit" id="watchlist-add-button">Add</button>
+                    </form>
+
+                    <p class="watchlist-status" id="watchlist-status" role="status" aria-live="polite">
+                        Loading your saved symbols...
+                    </p>
+
+                    <div class="trading-watchlist-items" id="trading-watchlist"></div>
 
                     <p class="trading-panel-note">
-                        Select a symbol to load its available market data.
+                        Select a symbol to open its market data. Your watchlist is saved to your account.
                     </p>
                 </section>
 
@@ -266,6 +264,27 @@
                     <p id="trading-history-source">History source: —</p>
                     <p id="trading-data-note">Market data status will appear here.</p>
                 </section>
+                            <section class="signal-alert-panel" aria-label="Trading signal notifications">
+                    <div class="signal-alert-heading">
+                        <h2>Signal notifications</h2>
+                        <span id="signal-alert-status">Alerts are off</span>
+                    </div>
+
+                    <button type="button" id="signal-alert-enable">
+                        Enable signal alerts
+                    </button>
+
+                    <p id="signal-alert-message" role="status" aria-live="polite">
+                        Enable alerts to receive BUY and SELL notifications while this page is open.
+                    </p>
+
+                    <div class="signal-alert-history">
+                        <h3>Recent signals</h3>
+                        <ul id="signal-alert-events">
+                            <li>No recent signal events.</li>
+                        </ul>
+                    </div>
+                </section>
             </aside>
         </div>
 
@@ -278,5 +297,6 @@
             <span>For informational purposes only. Not investment advice.</span>
         </footer>
     </main>
+<script type="module" src="/trading-signal-notifications.js"></script>
 </body>
 </html>

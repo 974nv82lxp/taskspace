@@ -8,6 +8,7 @@
     <title>Technical Analysis — TaskSpace</title>
     <link rel="stylesheet" href="/styles.css">
     <link rel="stylesheet" href="/stocks.css">
+<link rel="stylesheet" href="/trading-signal-notifications.css">
 
     <style>
         .ta-page { padding-bottom: 40px; }
@@ -138,10 +139,97 @@
                 <span class="ta-muted">Agreement among available rules; not a probability of profit.</span>
             </article>
         </div>
+        <div class="ta-card">
+            <h3>Paper-trading signal actions</h3>
+            <p class="ta-muted">
+                These buttons prepare simulated orders only. Review the order
+                and explicitly confirm it in the Paper Trading section.
+                A SELL order requires shares already held in your paper account.
+            </p>
+            <div>
+                <button type="button" id="ta-prepare-buy" disabled>
+                    Prepare paper BUY
+                </button>
+                <button type="button" id="ta-prepare-sell" disabled>
+                    Prepare paper SELL
+                </button>
+            </div>
+            <p id="ta-signal-action-message" class="ta-muted" aria-live="polite">
+                Waiting for stock analysis and a paper-trading account.
+            </p>
+        </div>
+
         <h3>Why this signal?</h3>
         <ul id="ta-signal-reasons" class="ta-list">
             <li>Waiting for stock data.</li>
         </ul>
+    </section>
+
+    <section class="panel stock-section" id="ta-paper-trading">
+        <h2>Paper Trading</h2>
+        <p class="ta-muted">
+            Simulated trading only. Orders require your explicit confirmation.
+            No real-money trades are placed.
+        </p>
+
+        <div class="ta-grid">
+            <article class="ta-card">
+                <h3>Paper trading account</h3>
+                <strong id="ta-paper-account-status" class="ta-value">Not loaded</strong>
+                <span id="ta-paper-account-message" class="ta-muted">Account status will appear here.</span>
+                <button type="button" id="ta-paper-create-account" disabled>Create paper account</button>
+            </article>
+
+            <article class="ta-card">
+                <h3>Available cash</h3>
+                <strong id="ta-paper-cash" class="ta-value">—</strong>
+                <span class="ta-muted">Paper account cash balance</span>
+            </article>
+
+            <article class="ta-card">
+                <h3>Selected stock</h3>
+                <strong id="ta-paper-symbol" class="ta-value">—</strong>
+                <span class="ta-muted">Uses the ticker selected above</span>
+            </article>
+        </div>
+
+        <h3>Prepare simulated order</h3>
+
+        <div class="ta-grid">
+            <article class="ta-card">
+                <label for="ta-paper-side">Order side</label>
+                <select id="ta-paper-side" disabled>
+                    <option value="BUY">Buy</option>
+                    <option value="SELL">Sell</option>
+                </select>
+            </article>
+
+            <article class="ta-card">
+                <label for="ta-paper-quantity">Quantity (shares)</label>
+                <input id="ta-paper-quantity" type="number" min="1" max="1000000" step="1" value="1" disabled>
+            </article>
+
+            <article class="ta-card">
+                <h3>Estimated order value</h3>
+                <strong id="ta-paper-estimated-total" class="ta-value">—</strong>
+                <span class="ta-muted">Indicative only. The server determines the actual execution price.</span>
+            </article>
+        </div>
+
+        <p id="ta-paper-order-message" class="ta-muted" aria-live="polite">
+            Load a paper-trading account before preparing an order.
+        </p>
+
+        <label>
+            <input type="checkbox" id="ta-paper-confirm" disabled>
+            I confirm that I want to place this simulated paper-trading order.
+        </label>
+
+        <div>
+            <button type="button" id="ta-paper-submit" disabled>Confirm simulated order</button>
+        </div>
+
+        <p id="ta-paper-order-result" class="ta-muted" aria-live="polite"></p>
     </section>
 
     <section class="panel stock-section">
@@ -270,9 +358,31 @@
             future performance or profitable trades. Always consider risk, costs and other information.
         </p>
     </section>
+                <section class="signal-alert-panel" aria-label="Trading signal notifications">
+                    <div class="signal-alert-heading">
+                        <h2>Signal notifications</h2>
+                        <span id="signal-alert-status">Alerts are off</span>
+                    </div>
+
+                    <button type="button" id="signal-alert-enable">
+                        Enable signal alerts
+                    </button>
+
+                    <p id="signal-alert-message" role="status" aria-live="polite">
+                        Enable alerts to receive BUY and SELL notifications while this page is open.
+                    </p>
+
+                    <div class="signal-alert-history">
+                        <h3>Recent signals</h3>
+                        <ul id="signal-alert-events">
+                            <li>No recent signal events.</li>
+                        </ul>
+                    </div>
+                </section>
 </main>
 
 <script src="/vendor/lightweight-charts.standalone.production.js"></script>
-<script src="/technical-analysis.js"></script>
+<script type="module" src="/technical-analysis.js"></script>
+<script type="module" src="/trading-signal-notifications.js"></script>
 </body>
 </html>

@@ -1,12 +1,18 @@
 import chatRouter from "./chat.js";
 import stockAlertsRouter from "./stock-alerts.js";
+import tradingSignalsRouter from "./trading-signals.js";
 import shopRouter from "./shop.js";
 import "dotenv/config";
 import {
     startStockAlertMonitor,
     stopStockAlertMonitor
 } from "./stock-alert-monitor.js";
+import {
+    startTradingSignalMonitor,
+    stopTradingSignalMonitor
+} from "./trading-signal-monitor.js";
 import stocksRouter from "./stocks.js";
+import paperTradingRouter from "./paper-trading.js";
 import express from "express";
 import session from "express-session";
 import bcrypt from "bcryptjs";
@@ -1138,7 +1144,9 @@ app.delete("/api/media/:id", requireAuth, (req, res) => {
 app.use("/api/forum", forumRouter);
 app.use("/api/forum-social", forumSocialRouter);
 app.use("/api/stocks", stocksRouter);
+app.use("/api/paper-trading", requireAuth, paperTradingRouter);
 app.use("/api/stock-alerts", stockAlertsRouter);
+app.use("/api/trading-signals", tradingSignalsRouter);
 app.use("/api/shop", shopRouter);
 app.use("/api/chat", requireAuth, chatRouter);
 // --------------------------------------------------
@@ -1176,6 +1184,7 @@ app.use((error, req, res, next) => {
 const server = app.listen(PORT, () => {
     console.log(`TaskSpace is running at http://localhost:${PORT}`);
     startStockAlertMonitor();
+    startTradingSignalMonitor();
 });
 
 let shuttingDown = false;
@@ -1188,6 +1197,7 @@ function shutdown() {
     shuttingDown = true;
 
     stopStockAlertMonitor();
+    stopTradingSignalMonitor();
 
     server.close(() => {
         db.close();

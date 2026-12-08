@@ -7,6 +7,7 @@ import { getFeedStatus, getMarketConnectionStatus } from "./market-connection.js
 
     const state = {
         symbol: "AAPL",
+        watchlist: [],
         range: "6M",
         interval: "1d",
         currency: "USD",
@@ -38,6 +39,10 @@ import { getFeedStatus, getMarketConnectionStatus } from "./market-connection.js
         searchButton: $("trading-search-button"),
         refreshButton: $("trading-refresh-button"),
         watchlist: $("trading-watchlist"),
+        watchlistAddForm: $("watchlist-add-form"),
+        watchlistSymbolInput: $("watchlist-symbol-input"),
+        watchlistAddButton: $("watchlist-add-button"),
+        watchlistStatus: $("watchlist-status"),
         priceChart: $("trading-price-chart"),
         volumeChart: $("trading-volume-chart"),
         chartStatus: $("trading-chart-status"),
@@ -217,14 +222,192 @@ import { getFeedStatus, getMarketConnectionStatus } from "./market-connection.js
         renderMarketMonitor();
     }
 
+    function setWatchlistStatus(message, type = "normal") {
+        if (!elements.watchlistStatus) return;
+
+        elements.watchlistStatus.textContent = message;
+        elements.watchlistStatus.dataset.state = type;
+    }
+
     function updateWatchlist() {
         if (!elements.watchlist) return;
 
-        elements.watchlist.querySelectorAll("[data-symbol]").forEach((button) => {
+        elements.watchlist.querySelectorAll(".watchlist-symbol[data-symbol]").forEach((button) => {
             const active = button.dataset.symbol === state.symbol;
             button.classList.toggle("active", active);
             button.setAttribute("aria-pressed", String(active));
         });
+    }
+
+    function renderWatchlist() {
+        if (!elements.watchlist) return;
+
+        elements.watchlist.replaceChildren();
+
+        if (!state.watchlist.length) {
+            const empty = document.createElement("p");
+            empty.className = "watchlist-empty";
+            empty.textContent = "Your watchlist is empty. Add a ticker above.";
+            elements.watchlist.append(empty);
+            return;
+        }
+
+        state.watchlist.forEach(({ symbol }) => {
+            const row = document.createElement("div");
+            row.className = "watchlist-row";
+
+            const selectButton = document.createElement("button");
+            selectButton.type = "button";
+            selectButton.className = "watchlist-symbol";
+            selectButton.dataset.symbol = symbol;
+            selectButton.setAttribute("aria-pressed", String(symbol === state.symbol));
+
+            const ticker = document.createElement("span");
+            ticker.textContent = symbol;
+
+            const description = document.createElement("small");
+            description.textContent = "Saved symbol";
+
+            selectButton.append(ticker, description);
+
+            const removeButton = document.createElement("button");
+            removeButton.type = "button";
+            removeButton.className = "watchlist-remove";
+            removeButton.dataset.action = "remove";
+            removeButton.dataset.symbol = symbol;
+            removeButton.textContent = "×";
+            removeButton.setAttribute("aria-label", `Remove ${symbol} from watchlist`);
+            removeButton.title = `Remove ${symbol}`;
+
+            row.append(selectButton, removeButton);
+            elements.watchlist.append(row);
+        });
+
+        updateWatchlist();
+    }
+
+    async function loadWatchlist() {
+        try {
+            const response = await fetch("/api/stocks/watchlist", {
+                method: "GET",
+                credentials: "same-origin",
+                headers: { Accept: "application/json" }
+            });
+
+            const payload = await response.json().catch(() => ({}));
+
+            if (!response.ok) {
+                throw new Error(payload.error || `Unable to load watchlist (${response.status}).`);
+            }
+
+            state.watchlist = Array.isArray(payload.watchlist)
+                ? payload.watchlist.filter((item) =>
+                    item && typeof item.symbol === "string"
+                )
+                : [];
+
+            renderWatchlist();
+            setWatchlistStatus(
+                `${state.watchlist.length} saved symbol${state.watchlist.length === 1 ? "" : "s"}`,
+                "success"
+            );
+        } catch (error) {
+            setWatchlistStatus(
+                error instanceof Error ? error.message : "Unable to load your watchlist.",
+                "error"
+            );
+        }
+    }
+
+    async function addWatchlistSymbol(value) {
+        const symbol = String(value || "").trim().toUpperCase();
+
+        if (!/^[A-Z0-9.^_-]{1,20}$/.test(symbol)) {
+            setWatchlistStatus("Enter a valid ticker symbol.", "error");
+            return;
+        }
+
+        if (elements.watchlistAddButton) {
+            elements.watchlistAddButton.disabled = true;
+        }
+
+        try {
+            const response = await fetch("/api/stocks/watchlist", {
+                method: "POST",
+                credentials: "same-origin",
+                headers: {
+                    Accept: "application/json",
+                    "Content-Type": "application/json"
+                },
+                body: JSON.stringify({ symbol })
+            });
+
+            const payload = await response.json().catch(() => ({}));
+
+            if (!response.ok) {
+                throw new Error(payload.error || `Unable to save symbol (${response.status}).`);
+            }
+
+            state.watchlist = Array.isArray(payload.watchlist)
+                ? payload.watchlist.filter((item) =>
+                    item && typeof item.symbol === "string"
+                )
+                : state.watchlist;
+
+            renderWatchlist();
+
+            if (elements.watchlistSymbolInput) {
+                elements.watchlistSymbolInput.value = "";
+            }
+
+            setWatchlistStatus(`${symbol} saved to your watchlist.`, "success");
+        } catch (error) {
+            setWatchlistStatus(
+                error instanceof Error ? error.message : "Unable to save this symbol.",
+                "error"
+            );
+        } finally {
+            if (elements.watchlistAddButton) {
+                elements.watchlistAddButton.disabled = false;
+            }
+        }
+    }
+
+    async function removeWatchlistSymbol(symbol) {
+        const normalized = String(symbol || "").trim().toUpperCase();
+
+        if (!/^[A-Z0-9.^_-]{1,20}$/.test(normalized)) return;
+
+        try {
+            const response = await fetch(
+                `/api/stocks/watchlist/${encodeURIComponent(normalized)}`,
+                {
+                    method: "DELETE",
+                    credentials: "same-origin",
+                    headers: { Accept: "application/json" }
+                }
+            );
+
+            const payload = await response.json().catch(() => ({}));
+
+            if (!response.ok) {
+                throw new Error(payload.error || `Unable to remove symbol (${response.status}).`);
+            }
+
+            state.watchlist = Array.isArray(payload.watchlist)
+                ? payload.watchlist.filter((item) =>
+                    item && typeof item.symbol === "string"
+                )
+                : state.watchlist.filter((item) => item.symbol !== normalized);
+
+            renderWatchlist();
+            setWatchlistStatus(`${normalized} removed from your watchlist.`, "success");
+        } catch (error) {
+            setWatchlistStatus(
+                error instanceof Error ? error.message : "Unable to remove this symbol.",
+                "error"
+            );
+        }
     }
 
     function createCharts() {
@@ -1127,9 +1310,22 @@ import { getFeedStatus, getMarketConnectionStatus } from "./market-connection.js
             });
         }
 
+        if (elements.watchlistAddForm) {
+            elements.watchlistAddForm.addEventListener("submit", (event) => {
+                event.preventDefault();
+                void addWatchlistSymbol(elements.watchlistSymbolInput?.value);
+            });
+        }
+
         if (elements.watchlist) {
             elements.watchlist.addEventListener("click", (event) => {
-                const button = event.target.closest("[data-symbol]");
+                const removeButton = event.target.closest("[data-action='remove']");
+                if (removeButton) {
+                    void removeWatchlistSymbol(removeButton.dataset.symbol);
+                    return;
+                }
+
+                const button = event.target.closest(".watchlist-symbol[data-symbol]");
                 if (!button) return;
 
                 loadSymbol(button.dataset.symbol);
@@ -1195,6 +1391,7 @@ import { getFeedStatus, getMarketConnectionStatus } from "./market-connection.js
         }
 
         updateWatchlist();
+        void loadWatchlist();
         loadSymbol(state.symbol);
         scheduleLiveRefresh();
     }

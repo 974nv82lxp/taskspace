@@ -294,9 +294,86 @@
     font-size: 10px;
 }
 
+.watchlist-add-form {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 10px;
+}
+
+.watchlist-add-form input {
+    min-width: 0;
+    flex: 1;
+    padding: 9px;
+    border: 1px solid #34445b;
+    border-radius: 6px;
+    background: #101b2a;
+    color: var(--trade-text);
+    font: inherit;
+    font-size: 11px;
+}
+
+.watchlist-add-form button {
+    padding: 0 13px;
+    border: 1px solid #356da5;
+    border-radius: 6px;
+    background: #1c4771;
+    color: #fff;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.watchlist-add-form button:disabled {
+    opacity: .5;
+    cursor: wait;
+}
+
+.watchlist-status,
+.watchlist-empty {
+    margin: 0 0 9px;
+    color: var(--trade-muted);
+    font-size: 10px;
+    line-height: 1.5;
+}
+
+.watchlist-status[data-state="error"] {
+    color: #f28b82;
+}
+
+.watchlist-status[data-state="success"] {
+    color: #79c99a;
+}
+
 .trading-watchlist-items {
     display: grid;
     gap: 5px;
+}
+
+.watchlist-row {
+    display: flex;
+    align-items: stretch;
+    gap: 5px;
+}
+
+.watchlist-row .watchlist-symbol {
+    flex: 1;
+    min-width: 0;
+}
+
+.watchlist-remove {
+    width: 32px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--trade-muted);
+    font-size: 19px;
+    cursor: pointer;
+}
+
+.watchlist-remove:hover {
+    border-color: #713e48;
+    background: #39232b;
+    color: #ff9b9b;
 }
 
 .watchlist-symbol {

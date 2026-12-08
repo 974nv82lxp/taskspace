@@ -1,0 +1,86 @@
+.signal-alert-panel {
+    margin-top: 18px;
+    padding: 16px;
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.35));
+    border-radius: 12px;
+    background: var(--panel-background, rgba(128, 128, 128, 0.06));
+    color: inherit;
+}
+
+.signal-alert-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 12px;
+}
+
+.signal-alert-heading h2 {
+    margin: 0;
+    font-size: 1.05rem;
+}
+
+#signal-alert-status {
+    font-size: 0.82rem;
+    opacity: 0.8;
+}
+
+#signal-alert-enable {
+    padding: 9px 14px;
+    border: 0;
+    border-radius: 7px;
+    background: var(--primary-color, #2563eb);
+    color: #fff;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+#signal-alert-enable:hover {
+    filter: brightness(1.08);
+}
+
+#signal-alert-enable:disabled {
+    opacity: 0.6;
+    cursor: wait;
+}
+
+#signal-alert-message {
+    margin: 10px 0 16px;
+    font-size: 0.88rem;
+    line-height: 1.5;
+    opacity: 0.85;
+}
+
+.signal-alert-history h3 {
+    margin: 0 0 10px;
+    font-size: 0.95rem;
+}
+
+#signal-alert-events {
+    display: grid;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.signal-alert-event {
+    display: grid;
+    gap: 4px;
+    padding: 10px;
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.25));
+    border-radius: 8px;
+    overflow-wrap: anywhere;
+}
+
+.signal-alert-event strong {
+    font-size: 0.9rem;
+}
+
+.signal-alert-event span,
+.signal-alert-event time {
+    font-size: 0.8rem;
+    opacity: 0.8;
+}

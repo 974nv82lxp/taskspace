@@ -1,3 +1,7 @@
+import {
+    getIndicatorValues,
+    calculateTradingSignal
+} from "./trading-signal-engine.js";
 
 "use strict";
 
@@ -10,6 +14,12 @@ let currentCurrency = "USD";
 let activeRequest = 0;
 let lastStockData = null;
 let resizeTimeout;
+let paperAccountReady = false;
+let currentPaperSignal = "HOLD";
+let paperOrderPrepared = false;
+let paperOrderSubmitting = false;
+let pendingPaperOrderId = null;
+let pendingPaperOrderKey = null;
 
 let priceChart = null;
 let volumeChart = null;
@@ -26,6 +36,16 @@ function el(id) {
 
 function setText(id, value) {
     el(id).textContent = value;
+}
+
+function addListItem(list, value) {
+    if (!(list instanceof HTMLElement)) {
+        throw new TypeError("A valid HTML list element is required.");
+    }
+
+    const item = document.createElement("li");
+    item.textContent = String(value ?? "");
+    list.appendChild(item);
 }
 
 function num(value) {
@@ -47,6 +67,283 @@ function fmtPrice(value) {
     }
 }
 
+function updatePaperSignalActions(signal = currentPaperSignal) {
+    currentPaperSignal = signal;
+
+    const quotePrice = Number(lastStockData?.quote?.current);
+    const symbol = String(lastStockData?.symbol || symbolInput.value || "")
+        .trim()
+        .toUpperCase();
+
+    const stockReady =
+        /^[A-Z0-9.^_-]{1,20}$/.test(symbol) &&
+        Number.isFinite(quotePrice) &&
+        quotePrice > 0;
+
+    const ready = paperAccountReady && stockReady;
+
+    el("ta-prepare-buy").disabled =
+        !ready || signal !== "BUY BIAS";
+
+    el("ta-prepare-sell").disabled =
+        !ready || signal !== "SELL BIAS";
+
+    if (!paperAccountReady) {
+        setText(
+            "ta-signal-action-message",
+            "Load or create a paper-trading account to prepare simulated orders."
+        );
+    } else if (!stockReady) {
+        setText(
+            "ta-signal-action-message",
+            "Load valid stock price data before preparing an order."
+        );
+    } else if (signal === "BUY BIAS") {
+        setText(
+            "ta-signal-action-message",
+            "BUY BIAS detected. You can prepare a simulated BUY order for review."
+        );
+    } else if (signal === "SELL BIAS") {
+        setText(
+            "ta-signal-action-message",
+            "SELL BIAS detected. You can prepare a simulated SELL order; sufficient shares must already be held."
+        );
+    } else {
+        setText(
+            "ta-signal-action-message",
+            "HOLD signal: no signal-based order action is available."
+        );
+    }
+}
+
+function preparePaperOrder(side) {
+    if (!paperAccountReady || !lastStockData) {
+        setText(
+            "ta-paper-order-message",
+            "Load a stock and an active paper account first."
+        );
+        return;
+    }
+
+    const expectedSignal = side === "BUY" ? "BUY BIAS" : "SELL BIAS";
+
+    if (currentPaperSignal !== expectedSignal) {
+        setText(
+            "ta-paper-order-message",
+            "The current technical signal does not authorize this preparation action."
+        );
+        return;
+    }
+
+    const symbol = String(lastStockData.symbol || symbolInput.value || "")
+        .trim()
+        .toUpperCase();
+
+    const price = Number(lastStockData.quote?.current);
+
+    if (
+        !/^[A-Z0-9.^_-]{1,20}$/.test(symbol) ||
+        !Number.isFinite(price) ||
+        price <= 0
+    ) {
+        setText(
+            "ta-paper-order-message",
+            "A valid stock symbol and current price are required."
+        );
+        return;
+    }
+
+    setText("ta-paper-symbol", symbol);
+    el("ta-paper-side").value = side;
+    el("ta-paper-side").disabled = false;
+    el("ta-paper-quantity").disabled = false;
+    el("ta-paper-confirm").checked = false;
+    el("ta-paper-confirm").disabled = false;
+
+    setText(
+        "ta-paper-estimated-total",
+        fmtPrice(price * Number(el("ta-paper-quantity").value || 1))
+    );
+
+    setText(
+        "ta-paper-order-message",
+        `${side} order prepared for ${symbol}. Review the quantity and estimated value. No order has been placed.`
+    );
+
+    setText("ta-paper-order-result", "");
+    paperOrderPrepared = true;
+    pendingPaperOrderId = null;
+    pendingPaperOrderKey = null;
+    updatePaperOrderControls();
+}
+function clearPreparedPaperOrder(messageText = "Prepare an order after stock analysis is ready.") {
+    paperOrderPrepared = false;
+    pendingPaperOrderId = null;
+    pendingPaperOrderKey = null;
+
+    el("ta-paper-side").disabled = true;
+    el("ta-paper-quantity").disabled = true;
+    el("ta-paper-confirm").checked = false;
+    el("ta-paper-confirm").disabled = true;
+    el("ta-paper-submit").disabled = true;
+
+    setText("ta-paper-symbol", "—");
+    setText("ta-paper-estimated-total", "—");
+    setText("ta-paper-order-message", messageText);
+}
+
+function updatePaperOrderControls() {
+    const side = el("ta-paper-side").value;
+    const quantity = Number(el("ta-paper-quantity").value);
+    const symbol = el("ta-paper-symbol").textContent.trim();
+    const quoteSymbol = String(lastStockData?.symbol || "").trim().toUpperCase();
+    const price = Number(lastStockData?.quote?.current);
+    const expectedSignal = side === "BUY" ? "BUY BIAS" : "SELL BIAS";
+
+    const valid =
+        paperAccountReady &&
+        paperOrderPrepared &&
+        !paperOrderSubmitting &&
+        currentPaperSignal === expectedSignal &&
+        /^[A-Z0-9.^_-]{1,20}$/.test(symbol) &&
+        symbol === quoteSymbol &&
+        (side === "BUY" || side === "SELL") &&
+        Number.isInteger(quantity) &&
+        quantity >= 1 &&
+        quantity <= 1000000 &&
+        Number.isFinite(price) &&
+        price > 0;
+
+    setText(
+        "ta-paper-estimated-total",
+        valid ? fmtPrice(price * quantity) : "—"
+    );
+
+    el("ta-paper-submit").disabled =
+        !valid || !el("ta-paper-confirm").checked;
+}
+
+async function submitPaperOrder() {
+    if (paperOrderSubmitting) return;
+
+    updatePaperOrderControls();
+
+    const side = el("ta-paper-side").value;
+    const quantity = Number(el("ta-paper-quantity").value);
+    const symbol = el("ta-paper-symbol").textContent.trim();
+    const expectedSignal = side === "BUY" ? "BUY BIAS" : "SELL BIAS";
+    const payloadKey = JSON.stringify({ symbol, side, quantity });
+
+    if (
+        !paperAccountReady ||
+        !paperOrderPrepared ||
+        currentPaperSignal !== expectedSignal ||
+        !el("ta-paper-confirm").checked ||
+        !/^[A-Z0-9.^_-]{1,20}$/.test(symbol) ||
+        !Number.isInteger(quantity) ||
+        quantity < 1 ||
+        quantity > 1000000 ||
+        !lastStockData ||
+        symbol !== String(lastStockData.symbol || "").trim().toUpperCase()
+    ) {
+        setText(
+            "ta-paper-order-message",
+            "Review the prepared order, check the signal, enter a valid whole-share quantity, and confirm it."
+        );
+        updatePaperOrderControls();
+        return;
+    }
+
+    if (!pendingPaperOrderId || pendingPaperOrderKey !== payloadKey) {
+        pendingPaperOrderId = globalThis.crypto?.randomUUID
+            ? globalThis.crypto.randomUUID()
+            : `paper-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        pendingPaperOrderKey = payloadKey;
+    }
+
+    paperOrderSubmitting = true;
+    el("ta-paper-submit").disabled = true;
+    setText("ta-paper-order-message", "Submitting simulated paper order...");
+
+    try {
+        const response = await fetch("/api/paper-trading/orders", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: {
+                Accept: "application/json",
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+                symbol,
+                side,
+                quantity,
+                clientOrderId: pendingPaperOrderId
+            })
+        });
+
+        const data = await response.json().catch(() => ({}));
+
+        if (response.status === 401) {
+            throw new Error("Please log in to TaskSpace before placing a paper order.");
+        }
+
+        if (!response.ok) {
+            throw new Error(data.error || `Order request failed (${response.status}).`);
+        }
+
+        const order = data.order;
+
+        if (!order || typeof order !== "object") {
+            throw new Error("The server response did not contain a valid order.");
+        }
+
+        const executionPrice = Number(order.execution_price);
+        const totalValue = Number(order.total_value);
+
+        if (
+            !Number.isFinite(executionPrice) ||
+            executionPrice <= 0 ||
+            !Number.isFinite(totalValue) ||
+            totalValue <= 0
+        ) {
+            throw new Error("The server returned invalid execution details. Retry safely using the same order ID.");
+        }
+
+        paperOrderPrepared = false;
+        pendingPaperOrderId = null;
+        pendingPaperOrderKey = null;
+
+        el("ta-paper-side").disabled = true;
+        el("ta-paper-quantity").disabled = true;
+        el("ta-paper-confirm").checked = false;
+        el("ta-paper-confirm").disabled = true;
+        el("ta-paper-submit").disabled = true;
+
+        setText(
+            "ta-paper-order-message",
+            data.duplicate
+                ? "This simulated order had already been processed. No second order was placed."
+                : "Simulated paper order executed successfully."
+        );
+
+        setText(
+            "ta-paper-order-result",
+            `${order.side} ${order.quantity} ${order.symbol} shares at ${fmtPrice(executionPrice)} each. Total: ${fmtPrice(totalValue)}. Quote timestamp: ${order.quote_timestamp || "Not provided"}.`
+        );
+
+        await loadPaperTradingAccount();
+    } catch (error) {
+        setText(
+            "ta-paper-order-message",
+            error instanceof Error
+                ? error.message
+                : "The order request failed. Retry the same order safely."
+        );
+    } finally {
+        paperOrderSubmitting = false;
+        updatePaperOrderControls();
+    }
+}
 function fmtNum(value, digits = 2) {
     const n = num(value);
     return n === null ? "Unavailable" : n.toLocaleString(undefined, {
@@ -395,118 +692,9 @@ function renderHistory(history) {
     });
 }
 
-/* Use only the indicator fields returned by the existing stock API. */
-function getIndicatorValues(data) {
-    const indicators = data.indicators || {};
-    const macd = indicators.macd || {};
-
-    return {
-        rsi: num(indicators.rsi14),
-        sma20: num(indicators.sma20),
-        sma50: num(indicators.sma50),
-        ema20: num(indicators.ema20),
-        macd: num(macd.macd),
-        signal: num(macd.signal),
-        histogram: num(macd.histogram)
-    };
-}
-
-function addListItem(list, text, className) {
-    const li = document.createElement("li");
-    li.textContent = text;
-    if (className) li.className = className;
-    list.appendChild(li);
-}
-
 function calculateSignal(data) {
-    const v = getIndicatorValues(data);
-    const quote = data.quote || {};
-    const history = Array.isArray(data.history) ? data.history : [];
-    const price = num(quote.current) ??
-        (history.length ? num(history[history.length - 1].close) : null);
-
-    let score = 0;
-    let possibleWeight = 0;
-    let bullishRules = 0;
-    let bearishRules = 0;
-    const reasons = [];
-
-    function rule(name, weight, bullish, explanation) {
-        possibleWeight += weight;
-        score += bullish ? weight : -weight;
-        if (bullish) bullishRules++;
-        else bearishRules++;
-        reasons.push(`${name}: ${explanation}`);
-    }
-
-    if (v.rsi !== null) {
-        if (v.rsi < 30) {
-            possibleWeight += 2;
-            score += 1;
-            reasons.push("RSI: oversold reading; this can precede a bounce but may persist in a downtrend.");
-        } else if (v.rsi > 70) {
-            possibleWeight += 2;
-            score -= 1;
-            reasons.push("RSI: overbought reading; momentum may be stretched, but strong uptrends can remain overbought.");
-        } else if (v.rsi >= 50) {
-            rule("RSI", 2, true, `RSI ${v.rsi.toFixed(1)} is at or above 50.`);
-        } else {
-            rule("RSI", 2, false, `RSI ${v.rsi.toFixed(1)} is below 50.`);
-        }
-    } else {
-        reasons.push("RSI: unavailable; excluded from the score.");
-    }
-
-    if (price !== null && v.sma20 !== null) {
-        rule("Price vs SMA20", 2, price >= v.sma20,
-            `price ${price >= v.sma20 ? "is above or equal to" : "is below"} SMA20.`);
-    } else reasons.push("Price vs SMA20: insufficient data.");
-
-    if (v.sma20 !== null && v.sma50 !== null) {
-        rule("SMA20 vs SMA50", 2, v.sma20 >= v.sma50,
-            `SMA20 is ${v.sma20 >= v.sma50 ? "above or equal to" : "below"} SMA50.`);
-    } else reasons.push("SMA20 vs SMA50: insufficient data.");
-
-    if (price !== null && v.ema20 !== null) {
-        rule("Price vs EMA20", 1, price >= v.ema20,
-            `price ${price >= v.ema20 ? "is above or equal to" : "is below"} EMA20.`);
-    } else reasons.push("Price vs EMA20: insufficient data.");
-
-    if (v.macd !== null && v.signal !== null) {
-        rule("MACD", 2, v.macd >= v.signal,
-            `MACD is ${v.macd >= v.signal ? "above or equal to" : "below"} its signal line.`);
-    } else reasons.push("MACD: insufficient data.");
-
-    if (v.histogram !== null) {
-        rule("MACD histogram", 1, v.histogram >= 0,
-            `histogram is ${v.histogram >= 0 ? "non-negative" : "negative"}.`);
-    } else reasons.push("MACD histogram: unavailable.");
-
-    const normalized = possibleWeight ? Math.round(score / possibleWeight * 100) : null;
-    let signal = "HOLD";
-    let tone = "ta-warn";
-    let summary = "Mixed or insufficient evidence. Consider waiting for clearer confirmation.";
-
-    if (normalized !== null && normalized >= 35) {
-        signal = "BUY BIAS";
-        tone = "ta-bull";
-        summary = "The available rules lean bullish. This is not a recommendation or a guarantee.";
-    } else if (normalized !== null && normalized <= -35) {
-        signal = "SELL BIAS";
-        tone = "ta-bear";
-        summary = "The available rules lean bearish. This is not a recommendation or a guarantee.";
-    } else if (normalized === null) {
-        summary = "Not enough indicator data to calculate a meaningful score.";
-    }
-
-    const agreementTotal = bullishRules + bearishRules;
-    const agreement = agreementTotal
-        ? `${Math.round(Math.max(bullishRules, bearishRules) / agreementTotal * 100)}% rule agreement`
-        : "Insufficient data";
-
-    return { signal, tone, summary, score: normalized, reasons, agreement, price, indicators: v };
+    return calculateTradingSignal(data);
 }
-
 /* Approximate levels from local swing highs and lows in the available history. */
 function findSupportResistance(history, price) {
     const candles = history.filter((c) =>
@@ -634,6 +822,7 @@ function renderSignals(data) {
         : "Insufficient data");
 
     renderAlerts(result);
+    updatePaperSignalActions(result.signal);
 }
 
 function renderAlerts(result) {
@@ -749,7 +938,9 @@ function renderStock(data) {
 
 async function loadStock(symbol) {
     const requestId = ++activeRequest;
+    clearPreparedPaperOrder("Stock changed. Prepare a new order after analysis finishes.");
     analyzeButton.disabled = true;
+    updatePaperSignalActions("HOLD");
     message.textContent = `Loading ${symbol}…`;
 
     try {
@@ -777,6 +968,7 @@ async function loadStock(symbol) {
 
         message.textContent = error instanceof Error ? error.message : "Unable to load stock data.";
         lastStockData = null;
+        updatePaperSignalActions("HOLD");
         clearIndicatorDisplays();
         clearCharts("Price history could not be loaded.", "Trading volume could not be loaded.");
         setText("ta-company-name", "Company overview");
@@ -800,6 +992,172 @@ async function loadStock(symbol) {
     }
 }
 
+
+function renderPaperTradingAccount(account) {
+    if (!account || typeof account !== "object") {
+        throw new Error("The server returned an invalid account.");
+    }
+
+    const cashBalance = Number(account.cashBalance);
+
+    if (!Number.isFinite(cashBalance)) {
+        throw new Error("The account cash balance is invalid.");
+    }
+
+    setText("ta-paper-account-status", "Account active");
+    setText(
+        "ta-paper-account-message",
+        "Your simulated trading account is ready."
+    );
+
+    setText(
+        "ta-paper-cash",
+        new Intl.NumberFormat(undefined, {
+            style: "currency",
+            currency: currentCurrency
+        }).format(cashBalance)
+    );
+
+    el("ta-paper-create-account").disabled = true;
+    paperAccountReady = true;
+    updatePaperSignalActions();
+}
+
+async function loadPaperTradingAccount() {
+    const createButton = el("ta-paper-create-account");
+
+    createButton.disabled = true;
+    paperAccountReady = false;
+    updatePaperSignalActions();
+    setText("ta-paper-account-status", "Loading...");
+    setText("ta-paper-account-message", "Checking your account.");
+    setText("ta-paper-cash", "—");
+
+    try {
+        const response = await fetch("/api/paper-trading/account", {
+            method: "GET",
+            credentials: "same-origin",
+            headers: {
+                Accept: "application/json"
+            }
+        });
+
+        const data = await response.json().catch(() => ({}));
+
+        if (response.status === 404) {
+            setText("ta-paper-account-status", "No account");
+            setText(
+                "ta-paper-account-message",
+                "Create a paper account to begin simulated trading."
+            );
+            createButton.disabled = false;
+            updatePaperSignalActions();
+            return;
+        }
+
+        if (response.status === 401) {
+            throw new Error("Please log in to TaskSpace first.");
+        }
+
+        if (!response.ok) {
+            throw new Error(data.error || "Unable to load paper account.");
+        }
+
+        renderPaperTradingAccount(data.account);
+    } catch (error) {
+        paperAccountReady = false;
+        updatePaperSignalActions();
+        setText("ta-paper-account-status", "Unavailable");
+        setText(
+            "ta-paper-account-message",
+            error instanceof Error ? error.message : "Account loading failed."
+        );
+        createButton.disabled = true;
+    }
+}
+
+async function createPaperTradingAccount() {
+    const createButton = el("ta-paper-create-account");
+
+    createButton.disabled = true;
+    setText("ta-paper-account-message", "Creating your paper account...");
+
+    try {
+        const response = await fetch("/api/paper-trading/account", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: {
+                Accept: "application/json",
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify({})
+        });
+
+        const data = await response.json().catch(() => ({}));
+
+        if (response.status === 401) {
+            throw new Error("Please log in to TaskSpace first.");
+        }
+
+        if (response.status === 409 && data.account) {
+            renderPaperTradingAccount(data.account);
+            setText(
+                "ta-paper-account-message",
+                "Your existing paper account has been loaded."
+            );
+            return;
+        }
+
+        if (!response.ok) {
+            throw new Error(data.error || "Unable to create paper account.");
+        }
+
+        renderPaperTradingAccount(data.account);
+
+        setText(
+            "ta-paper-account-message",
+            "Paper trading account created successfully."
+        );
+    } catch (error) {
+        setText("ta-paper-account-status", "Not available");
+        setText(
+            "ta-paper-account-message",
+            error instanceof Error ? error.message : "Account creation failed."
+        );
+
+        createButton.disabled = false;
+    }
+}
+
+el("ta-paper-create-account").addEventListener(
+    "click",
+    createPaperTradingAccount
+);
+
+el("ta-prepare-buy").addEventListener("click", () => {
+    preparePaperOrder("BUY");
+});
+
+el("ta-prepare-sell").addEventListener("click", () => {
+    preparePaperOrder("SELL");
+});
+el("ta-paper-side").addEventListener("change", () => {
+    el("ta-paper-confirm").checked = false;
+    pendingPaperOrderId = null;
+    pendingPaperOrderKey = null;
+    updatePaperOrderControls();
+});
+
+el("ta-paper-quantity").addEventListener("input", () => {
+    el("ta-paper-confirm").checked = false;
+    pendingPaperOrderId = null;
+    pendingPaperOrderKey = null;
+    updatePaperOrderControls();
+});
+
+el("ta-paper-confirm").addEventListener("change", updatePaperOrderControls);
+el("ta-paper-submit").addEventListener("click", submitPaperOrder);
+
 form.addEventListener("submit", (event) => {
     event.preventDefault();
     const symbol = symbolInput.value.trim().toUpperCase();
@@ -820,4 +1178,5 @@ window.addEventListener("resize", () => {
     }, 200);
 });
 
+loadPaperTradingAccount();
 loadStock("AAPL");
