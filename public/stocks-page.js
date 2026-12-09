@@ -1824,6 +1824,254 @@ if (
             loadMarketBreadth(false);
         }
     }, 60000);
+    // ---------------------------------------------------------
+    // Market Movers — USA
+    // ---------------------------------------------------------
+
+    const marketMoversGainers = byId("market-movers-gainers");
+    const marketMoversLosers = byId("market-movers-losers");
+    const marketMoversStatus = byId("market-movers-status");
+    const marketMoversMeta = byId("market-movers-meta");
+    const marketMoversRefreshButton = byId("market-movers-refresh");
+
+    let marketMoversLoading = false;
+    let marketMoversHasData = false;
+
+    function marketMoversEscape(value) {
+        return String(value ?? "").replace(/[&<>"']/g, character => ({
+            "&": "&amp;",
+            "<": "&lt;",
+            ">": "&gt;",
+            '"': "&quot;",
+            "'": "&#39;"
+        })[character]);
+    }
+
+    function marketMoversNumber(value) {
+        if (value === null || value === undefined || value === "") {
+            return "Unavailable";
+        }
+
+        const number = Number(value);
+
+        return Number.isFinite(number)
+            ? new Intl.NumberFormat(undefined, {
+                maximumFractionDigits: 2
+            }).format(number)
+            : "Unavailable";
+    }
+
+    function marketMoversPrice(value, currency) {
+        if (value === null || value === undefined || value === "") {
+            return "Unavailable";
+        }
+
+        const number = Number(value);
+        const currencyCode =
+            typeof currency === "string" && /^[A-Z]{3}$/.test(currency)
+                ? currency
+                : "USD";
+
+        if (!Number.isFinite(number)) {
+            return "Unavailable";
+        }
+
+        try {
+            return new Intl.NumberFormat(undefined, {
+                style: "currency",
+                currency: currencyCode,
+                maximumFractionDigits: 2
+            }).format(number);
+        } catch {
+            return `${marketMoversNumber(number)} ${currencyCode}`;
+        }
+    }
+
+    function marketMoversPercent(value) {
+        if (value === null || value === undefined || value === "") {
+            return "Unavailable";
+        }
+
+        const number = Number(value);
+
+        if (!Number.isFinite(number)) {
+            return "Unavailable";
+        }
+
+        const prefix = number > 0 ? "+" : "";
+
+        return `${prefix}${number.toFixed(2)}%`;
+    }
+
+    function marketMoversRenderList(container, quotes, direction) {
+        if (!container) {
+            return;
+        }
+
+        if (!Array.isArray(quotes) || quotes.length === 0) {
+            container.innerHTML =
+                '<p class="market-movers-empty">No qualifying stocks available.</p>';
+            return;
+        }
+
+        container.innerHTML = `
+            <div class="market-movers-table-wrap">
+                <table class="market-movers-table">
+                    <thead>
+                        <tr>
+                            <th scope="col">Stock</th>
+                            <th scope="col">Price</th>
+                            <th scope="col">Change</th>
+                            <th scope="col">Volume</th>
+                            <th scope="col">Exchange</th>
+                            <th scope="col">Quote delay</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${quotes.map(quote => {
+                            const symbol = marketMoversEscape(quote.symbol);
+                            const name = marketMoversEscape(quote.name);
+                            const change = Number(quote.changePercent);
+                            const changeClass = change > 0
+                                ? "positive"
+                                : change < 0
+                                    ? "negative"
+                                    : "neutral";
+
+                            const delay = Number.isFinite(quote.delayMinutes)
+                                ? `${marketMoversNumber(quote.delayMinutes)} min`
+                                : "Not reported";
+
+                            return `
+                                <tr>
+                                    <td>
+                                        <button
+                                            type="button"
+                                            class="market-movers-symbol"
+                                            data-market-mover-symbol="${symbol}"
+                                            title="Analyze ${symbol}"
+                                        >${symbol}</button>
+                                        <span class="market-movers-company">${name}</span>
+                                    </td>
+                                    <td>${marketMoversPrice(quote.price, quote.currency)}</td>
+                                    <td class="${changeClass}">
+                                        ${marketMoversPercent(quote.changePercent)}
+                                    </td>
+                                    <td>${marketMoversNumber(quote.volume)}</td>
+                                    <td>${marketMoversEscape(quote.exchange || "Unavailable")}</td>
+                                    <td>${marketMoversEscape(delay)}</td>
+                                </tr>
+                            `;
+                        }).join("")}
+                    </tbody>
+                </table>
+            </div>
+        `;
+    }
+
+    function renderMarketMovers(data) {
+        marketMoversRenderList(
+            marketMoversGainers,
+            data.gainers,
+            "gainers"
+        );
+
+        marketMoversRenderList(
+            marketMoversLosers,
+            data.losers,
+            "losers"
+        );
+
+        if (marketMoversStatus) {
+            marketMoversStatus.textContent =
+                `Showing ${data.gainers?.length || 0} gainers and ` +
+                `${data.losers?.length || 0} losers from the USA market screens.`;
+        }
+
+        if (marketMoversMeta) {
+            const generatedAt = data.generatedAt
+                ? new Date(data.generatedAt)
+                : null;
+
+            const updatedText = generatedAt &&
+                !Number.isNaN(generatedAt.getTime())
+                    ? generatedAt.toLocaleString()
+                    : "Timestamp unavailable";
+
+            marketMoversMeta.textContent = [
+                `Updated: ${updatedText}`,
+                `Source: ${data.source || "Unknown"}`,
+                `Eligible screened stocks: ${marketMoversNumber(data.eligibleStocks)}`,
+                data.coverageNote || ""
+            ].filter(Boolean).join(" · ");
+        }
+
+        marketMoversHasData = true;
+    }
+
+    async function loadMarketMovers(showLoading = true) {
+        if (marketMoversLoading || !marketMoversGainers || !marketMoversLosers) {
+            return;
+        }
+
+        marketMoversLoading = true;
+
+        if (marketMoversRefreshButton) {
+            marketMoversRefreshButton.disabled = true;
+            marketMoversRefreshButton.textContent = "Refreshing...";
+        }
+
+        if (showLoading && !marketMoversHasData && marketMoversStatus) {
+            marketMoversStatus.textContent = "Loading US market movers...";
+        }
+
+        try {
+            const data = await api("/api/stocks/market-movers");
+            renderMarketMovers(data);
+        } catch (error) {
+            if (marketMoversStatus) {
+                marketMoversStatus.textContent = marketMoversHasData
+                    ? `Refresh failed: ${error.message}. Showing previously retrieved data.`
+                    : `Market Movers unavailable: ${error.message}`;
+            }
+        } finally {
+            marketMoversLoading = false;
+
+            if (marketMoversRefreshButton) {
+                marketMoversRefreshButton.disabled = false;
+                marketMoversRefreshButton.textContent = "Refresh";
+            }
+        }
+    }
+
+    if (marketMoversRefreshButton) {
+        marketMoversRefreshButton.addEventListener("click", () => {
+            loadMarketMovers();
+        });
+    }
+
+    document.addEventListener("click", event => {
+        const button = event.target.closest("[data-market-mover-symbol]");
+
+        if (!button) {
+            return;
+        }
+
+        const symbol = button.getAttribute("data-market-mover-symbol");
+
+        if (symbol) {
+            window.location.href =
+                `/technical-analysis.html?symbol=${encodeURIComponent(symbol)}`;
+        }
+    });
+
+    loadMarketMovers();
+
+    window.setInterval(() => {
+        if (!document.hidden) {
+            loadMarketMovers(false);
+        }
+    }, 60000);
     // Company and quote
     // ---------------------------------------------------------
 
@@ -6447,32 +6695,3 @@ const rows = [
 
     analyzeStock(initialSymbol, false);
 });
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

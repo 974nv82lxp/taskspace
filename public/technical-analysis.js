@@ -14,6 +14,8 @@ const message = document.getElementById("ta-message");
 
 let currentCurrency = "USD";
 let activeRequest = 0;
+let activeChartTimeframe = "1D";
+let timeframeRequest = 0;
 let lastStockData = null;
 let resizeTimeout;
 let paperAccountReady = false;
@@ -669,6 +671,294 @@ function renderCharts(history) {
     }
 }
 
+function setChartTimeframeOptions(isIntraday) {
+    if (!priceChart || !volumeChart) return;
+
+    const timeVisible = Boolean(isIntraday);
+
+    priceChart.applyOptions({
+        timeScale: {
+            timeVisible,
+            secondsVisible: false
+        }
+    });
+
+    volumeChart.applyOptions({
+        timeScale: {
+            timeVisible,
+            secondsVisible: false
+        }
+    });
+
+    const overlays = [
+        ["ta-toggle-sma20", sma20Series],
+        ["ta-toggle-sma50", sma50Series],
+        ["ta-toggle-ema20", ema20Series],
+        ["ta-toggle-bollinger", null]
+    ];
+
+    for (const [controlId, series] of overlays) {
+        const control = el(controlId);
+        if (!control) continue;
+
+        if (series) {
+            series.applyOptions({
+                visible: !isIntraday && control.checked
+            });
+        }
+    }
+
+    if (bollingerUpperSeries && bollingerLowerSeries) {
+        const bollingerVisible = !isIntraday &&
+            Boolean(el("ta-toggle-bollinger")?.checked);
+
+        bollingerUpperSeries.applyOptions({ visible: bollingerVisible });
+        bollingerLowerSeries.applyOptions({ visible: bollingerVisible });
+    }
+}
+
+function renderDailyTimeframe(history, timeframe) {
+    const validHistory = Array.isArray(history)
+        ? history.filter((item) =>
+            typeof item.date === "string" &&
+            num(item.open) !== null &&
+            num(item.high) !== null &&
+            num(item.low) !== null &&
+            num(item.close) !== null
+        )
+        : [];
+
+    if (!validHistory.length) {
+        renderCharts([]);
+        return;
+    }
+
+    const sortedHistory = validHistory
+        .slice()
+        .sort((a, b) => a.date.localeCompare(b.date));
+
+    const latestDate = new Date(`${sortedHistory[sortedHistory.length - 1].date}T00:00:00Z`);
+    const days = timeframe === "1Y" ? 365 : 90;
+    const cutoff = new Date(latestDate.getTime() - days * 24 * 60 * 60 * 1000);
+    const filteredHistory = sortedHistory.filter((item) => {
+        const date = new Date(`${item.date}T00:00:00Z`);
+        return date >= cutoff && date <= latestDate;
+    });
+
+    setChartTimeframeOptions(false);
+    renderCharts(filteredHistory);
+
+    setText(
+        "ta-price-chart-message",
+        `${filteredHistory.length} daily candlesticks loaded (${timeframe}).`
+    );
+    setText(
+        "ta-volume-message",
+        `${filteredHistory.filter((item) => num(item.volume) !== null).length} daily trading-volume records loaded.`
+    );
+}
+
+function renderIntradayCharts(history, timeframe) {
+    if (!priceChart || !volumeChart) {
+        createCharts();
+    }
+
+    const validHistory = Array.isArray(history)
+        ? history.filter((item) =>
+            Number.isFinite(Number(item.time)) &&
+            num(item.open) !== null &&
+            num(item.high) !== null &&
+            num(item.low) !== null &&
+            num(item.close) !== null
+        ).slice().sort((a, b) => Number(a.time) - Number(b.time))
+        : [];
+
+    let filteredHistory = validHistory;
+
+    if (timeframe === "1D" && validHistory.length) {
+        const latestSession = validHistory[validHistory.length - 1].date?.slice(0, 10);
+        filteredHistory = validHistory.filter(
+            (item) => item.date?.slice(0, 10) === latestSession
+        );
+    } else if (timeframe === "5D" && validHistory.length) {
+        const sessions = [...new Set(
+            validHistory.map((item) => item.date?.slice(0, 10)).filter(Boolean)
+        )].slice(-5);
+        const sessionSet = new Set(sessions);
+
+        filteredHistory = validHistory.filter(
+            (item) => sessionSet.has(item.date?.slice(0, 10))
+        );
+    } else if (timeframe === "1M" && validHistory.length) {
+        const latestTime = Number(validHistory[validHistory.length - 1].time);
+        const cutoff = latestTime - 31 * 24 * 60 * 60;
+
+        filteredHistory = validHistory.filter(
+            (item) => Number(item.time) >= cutoff
+        );
+    }
+
+    const candles = filteredHistory.map((item) => ({
+        time: Number(item.time),
+        open: Number(item.open),
+        high: Number(item.high),
+        low: Number(item.low),
+        close: Number(item.close)
+    }));
+
+    const volumes = filteredHistory
+        .filter((item) => num(item.volume) !== null)
+        .map((item) => ({
+            time: Number(item.time),
+            value: Number(item.volume),
+            color: Number(item.close) >= Number(item.open) ? "#34d399" : "#fb7185"
+        }));
+
+    candleSeries.setData(candles);
+    sma20Series.setData([]);
+    sma50Series.setData([]);
+    ema20Series.setData([]);
+    bollingerUpperSeries.setData([]);
+    bollingerLowerSeries.setData([]);
+    volumeSeries.setData(volumes);
+
+    setChartTimeframeOptions(true);
+
+    if (candles.length) {
+        priceChart.timeScale().fitContent();
+        volumeChart.timeScale().fitContent();
+
+        setText(
+            "ta-price-chart-message",
+            `${candles.length} intraday candlesticks loaded (${timeframe}).`
+        );
+        setText(
+            "ta-volume-message",
+            `${volumes.length} intraday trading-volume records loaded.`
+        );
+    } else {
+        setText("ta-price-chart-message", `No intraday price history is available for ${timeframe}.`);
+        setText("ta-volume-message", "Intraday trading volume is unavailable.");
+    }
+}
+function updateTimeframeButtons(timeframe, disabled = false) {
+    const controls = el("ta-timeframe-controls");
+    if (!controls) return;
+
+    controls.querySelectorAll("[data-ta-timeframe]").forEach((button) => {
+        const active = button.dataset.taTimeframe === timeframe;
+
+        button.classList.toggle("is-active", active);
+        button.setAttribute("aria-pressed", String(active));
+        button.disabled = disabled;
+    });
+}
+
+async function loadChartTimeframe(timeframe) {
+    const supportedTimeframes = ["1D", "5D", "1M", "3M", "1Y"];
+
+    if (!supportedTimeframes.includes(timeframe) || !lastStockData) {
+        return;
+    }
+
+    const previousTimeframe = activeChartTimeframe;
+    const requestId = ++timeframeRequest;
+    const stockRequestId = activeRequest;
+    const symbol = lastStockData.symbol;
+
+    activeChartTimeframe = timeframe;
+    updateTimeframeButtons(timeframe, true);
+
+    if (timeframe === "3M" || timeframe === "1Y") {
+        try {
+            renderDailyTimeframe(lastStockData.history, timeframe);
+        } catch (error) {
+            activeChartTimeframe = previousTimeframe;
+            updateTimeframeButtons(previousTimeframe);
+            throw error;
+        } finally {
+            if (requestId === timeframeRequest) {
+                updateTimeframeButtons(activeChartTimeframe);
+            }
+        }
+
+        return;
+    }
+
+    const intervals = {
+        "1D": "1m",
+        "5D": "5m",
+        "1M": "1h"
+    };
+
+    const interval = intervals[timeframe];
+
+    setText("ta-price-chart-message", `Loading ${timeframe} price history…`);
+    setText("ta-volume-message", "Loading trading volume…");
+
+    try {
+        const response = await fetch(
+            `/api/stocks/intraday/${encodeURIComponent(symbol)}?interval=${interval}`,
+            {
+                method: "GET",
+                credentials: "same-origin",
+                headers: { Accept: "application/json" }
+            }
+        );
+
+        const data = await response.json().catch(() => ({}));
+
+        if (
+            requestId !== timeframeRequest ||
+            stockRequestId !== activeRequest
+        ) {
+            return;
+        }
+
+        if (!response.ok) {
+            if (response.status === 401) {
+                throw new Error("Please log in to TaskSpace before using stock analysis.");
+            }
+
+            throw new Error(
+                data.error || `Intraday history request failed (${response.status}).`
+            );
+        }
+
+        if (
+            data.symbol !== symbol ||
+            !Array.isArray(data.history)
+        ) {
+            throw new Error("The server returned invalid intraday chart data.");
+        }
+
+        renderIntradayCharts(data.history, timeframe);
+    } catch (error) {
+        if (
+            requestId !== timeframeRequest ||
+            stockRequestId !== activeRequest
+        ) {
+            return;
+        }
+
+        activeChartTimeframe = previousTimeframe;
+        updateTimeframeButtons(previousTimeframe);
+
+        setText(
+            "ta-price-chart-message",
+            error instanceof Error
+                ? error.message
+                : "Unable to load intraday price history."
+        );
+    } finally {
+        if (
+            requestId === timeframeRequest &&
+            stockRequestId === activeRequest
+        ) {
+            updateTimeframeButtons(activeChartTimeframe);
+        }
+    }
+}
 function clearCharts(priceMessage, volumeMessage) {
     if (candleSeries) candleSeries.setData([]);
     if (sma20Series) sma20Series.setData([]);
@@ -975,10 +1265,14 @@ function renderStock(data) {
     renderHistory(history);
 
     renderCharts(history);
+    loadChartTimeframe(activeChartTimeframe);
 }
 
 async function loadStock(symbol) {
     const requestId = ++activeRequest;
+    ++timeframeRequest;
+    activeChartTimeframe = "1D";
+    updateTimeframeButtons(activeChartTimeframe);
     clearPreparedPaperOrder("Stock changed. Prepare a new order after analysis finishes.");
     analyzeButton.disabled = true;
     updatePaperSignalActions("HOLD");
@@ -1170,6 +1464,12 @@ async function createPaperTradingAccount() {
     }
 }
 
+el("ta-timeframe-controls")?.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-ta-timeframe]");
+    if (!button || button.disabled) return;
+
+    loadChartTimeframe(button.dataset.taTimeframe);
+});
 el("ta-paper-create-account").addEventListener(
     "click",
     createPaperTradingAccount
@@ -1219,5 +1519,15 @@ window.addEventListener("resize", () => {
     }, 200);
 });
 
+const requestedSymbol = (
+    new URLSearchParams(window.location.search).get("symbol") || "AAPL"
+).trim().toUpperCase();
+
+const initialSymbol = /^[A-Z0-9.^_-]{1,20}$/.test(requestedSymbol)
+    ? requestedSymbol
+    : "AAPL";
+
+symbolInput.value = initialSymbol;
+
 loadPaperTradingAccount();
-loadStock("AAPL");
+loadStock(initialSymbol);

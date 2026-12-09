@@ -3,6 +3,7 @@ import express from "express";
 import db from "./db.js";
 import YahooFinance from "yahoo-finance2";
 import { calculateMarketBreadth } from "./market-breadth.js";
+import { fetchUsMarketMovers } from "./market-movers-provider.js";
 
 const router = express.Router();
 
@@ -10,6 +11,7 @@ const FINNHUB_BASE_URL = "https://finnhub.io/api/v1";
 const SYMBOL_PATTERN = /^[A-Z0-9.^_-]{1,20}$/;
 const MARKET_OVERVIEW_CACHE_TTL_MS = 45 * 1000;
 const MARKET_BREADTH_CACHE_TTL_MS = 60 * 1000;
+const MARKET_MOVERS_CACHE_TTL_MS = 60 * 1000;
 const MARKET_BREADTH_PAGE_SIZE = 250;
 const MARKET_BREADTH_MAX_SYMBOLS = 5000;
 const INTRADAY_CACHE_TTL_MS = 30 * 1000;
@@ -19,6 +21,8 @@ const DAILY_MAX_CACHE_ENTRIES = 100;
 
 let marketBreadthCache = null;
 let marketBreadthInFlight = null;
+let marketMoversCache = null;
+let marketMoversInFlight = null;
 let intradayCache = new Map();
 let dailyCache = new Map();
 
@@ -1033,6 +1037,55 @@ router.get("/market-breadth", async (req, res) => {
         });
     }
 });
+// GET /api/stocks/market-movers
+// Uses Yahoo Finance predefined US day-gainer and day-loser screens.
+router.get("/market-movers", async (req, res) => {
+    if (
+        marketMoversCache &&
+        marketMoversCache.expiresAt > Date.now()
+    ) {
+        return res.json(marketMoversCache.data);
+    }
+
+    if (!marketMoversInFlight) {
+        marketMoversInFlight = (async () => {
+            const yahooFinance = new YahooFinance({
+                suppressNotices: ["yahooSurvey"]
+            });
+
+            const movers = await fetchUsMarketMovers(yahooFinance);
+
+            const data = {
+                ...movers,
+                cacheDurationSeconds:
+                    MARKET_MOVERS_CACHE_TTL_MS / 1000
+            };
+
+            marketMoversCache = {
+                data,
+                expiresAt: Date.now() + MARKET_MOVERS_CACHE_TTL_MS
+            };
+
+            return data;
+        })().finally(() => {
+            marketMoversInFlight = null;
+        });
+    }
+
+    try {
+        const data = await marketMoversInFlight;
+        return res.json(data);
+    } catch (error) {
+        console.error(
+            "[stocks] Market Movers data request failed:",
+            error.message
+        );
+
+        return res.status(502).json({
+            error: "Market Movers data is temporarily unavailable. Please try again."
+        });
+    }
+});
 // GET /api/stocks/quote/AAPL
 router.get("/quote/:symbol", async (req, res) => {
     const symbol = normalizeSymbol(req.params.symbol);
@@ -1248,7 +1301,7 @@ async function fetchDailyTechnicalData(symbol) {
     }
 
     const to = Math.floor(Date.now() / 1000);
-    const from = to - 200 * 24 * 60 * 60;
+    const from = to - 400 * 24 * 60 * 60;
 
     let history = [];
     let historySource = null;
@@ -1425,7 +1478,7 @@ router.get("/:symbol", async (req, res, next) => {
 
     try {
         const to = Math.floor(Date.now() / 1000);
-        const from = to - 200 * 24 * 60 * 60;
+        const from = to - 400 * 24 * 60 * 60;
 
         // Quotes, company profiles and financial metrics are required.
         // Historical candles are optional because Finnhub access can vary
@@ -1665,6 +1718,3 @@ router.get("/:symbol", async (req, res, next) => {
 });
 
 export default router;
-
-
-

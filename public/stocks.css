@@ -2883,3 +2883,160 @@
         transition: none;
     }
 }
+
+/* ---------------------------------------------------------
+   Market Movers — USA
+   --------------------------------------------------------- */
+
+.market-movers-section .stock-section-heading {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 18px;
+    margin-bottom: 16px;
+}
+
+.market-movers-section .stock-section-heading h2 {
+    margin-top: 0;
+}
+
+.market-movers-section .stock-section-heading p {
+    color: var(--muted, #aab2c5);
+    max-width: 760px;
+    line-height: 1.55;
+}
+
+.market-movers-status,
+.market-movers-meta {
+    color: var(--muted, #aab2c5);
+    font-size: 0.88rem;
+    line-height: 1.5;
+}
+
+.market-movers-meta {
+    margin-top: 16px;
+}
+
+.market-movers-columns {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px;
+    margin-top: 18px;
+}
+
+.market-movers-list-section {
+    min-width: 0;
+    padding: 16px;
+    border: 1px solid var(--border, #2d3450);
+    border-radius: 14px;
+    background: var(--panel, #191e33);
+}
+
+.market-movers-list-section h3 {
+    margin: 0 0 14px;
+}
+
+.market-movers-table-wrap {
+    width: 100%;
+    overflow-x: auto;
+}
+
+.market-movers-table {
+    width: 100%;
+    min-width: 620px;
+    border-collapse: collapse;
+    font-size: 0.86rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.market-movers-table th,
+.market-movers-table td {
+    padding: 11px 9px;
+    border-bottom: 1px solid var(--border, #2d3450);
+    text-align: right;
+    white-space: nowrap;
+}
+
+.market-movers-table th {
+    color: var(--muted, #aab2c5);
+    font-size: 0.78rem;
+    font-weight: 650;
+}
+
+.market-movers-table th:first-child,
+.market-movers-table td:first-child {
+    text-align: left;
+}
+
+.market-movers-table tbody tr:last-child td {
+    border-bottom: 0;
+}
+
+.market-movers-table tbody tr:hover {
+    background: rgba(127, 127, 127, 0.06);
+}
+
+.market-movers-symbol {
+    display: block;
+    min-height: auto !important;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--accent, #9585ff);
+    font: inherit;
+    font-weight: 750;
+    cursor: pointer;
+}
+
+.market-movers-symbol:hover {
+    text-decoration: underline;
+}
+
+.market-movers-company {
+    display: block;
+    max-width: 190px;
+    margin-top: 4px;
+    overflow: hidden;
+    color: var(--muted, #aab2c5);
+    font-size: 0.76rem;
+    text-overflow: ellipsis;
+}
+
+.market-movers-table .positive {
+    color: var(--success, #22c55e);
+    font-weight: 650;
+}
+
+.market-movers-table .negative {
+    color: var(--danger, #ef4444);
+    font-weight: 650;
+}
+
+.market-movers-table .neutral {
+    color: var(--muted, #aab2c5);
+}
+
+.market-movers-empty {
+    color: var(--muted, #aab2c5);
+    font-size: 0.9rem;
+}
+
+@media (max-width: 900px) {
+    .market-movers-columns {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+@media (max-width: 560px) {
+    .market-movers-section .stock-section-heading {
+        flex-direction: column;
+    }
+
+    .market-movers-section #market-movers-refresh {
+        width: 100%;
+    }
+
+    .market-movers-list-section {
+        padding: 12px;
+    }
+}

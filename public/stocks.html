@@ -149,6 +149,62 @@
                 class="market-breadth-meta"
             ></p>
         </section>
+        <section
+            class="panel stock-section market-movers-section"
+            aria-labelledby="market-movers-title"
+        >
+            <div class="stock-section-heading">
+                <div>
+                    <h2 id="market-movers-title">Market Movers — USA</h2>
+                    <p>
+                        Yahoo Finance screened US daily gainers and losers.
+                        This is a provider-screened list, not a ranking of every US-listed stock.
+                    </p>
+                </div>
+
+                <button
+                    id="market-movers-refresh"
+                    class="stocks-nav-button"
+                    type="button"
+                >
+                    Refresh
+                </button>
+            </div>
+
+            <p
+                id="market-movers-status"
+                class="market-movers-status"
+                role="status"
+                aria-live="polite"
+            >
+                Loading US market movers...
+            </p>
+
+            <div class="market-movers-columns">
+                <div class="market-movers-list-section">
+                    <h3>Top Gainers</h3>
+                    <div
+                        id="market-movers-gainers"
+                        class="market-movers-list"
+                        aria-label="Top US stock gainers"
+                    ></div>
+                </div>
+
+                <div class="market-movers-list-section">
+                    <h3>Top Losers</h3>
+                    <div
+                        id="market-movers-losers"
+                        class="market-movers-list"
+                        aria-label="Top US stock losers"
+                    ></div>
+                </div>
+            </div>
+
+            <p
+                id="market-movers-meta"
+                class="market-movers-meta"
+            ></p>
+        </section>
         <section class="panel stock-section">
             <h2>Analyze a stock</h2>
 

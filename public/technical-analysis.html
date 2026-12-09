@@ -29,6 +29,12 @@
 .ta-chart-controls { display:flex; flex-wrap:wrap; gap:16px; margin-top:12px; }
 .ta-chart-toggle { display:inline-flex; align-items:center; gap:7px; cursor:pointer; font-size:.9rem; }
 .ta-chart-toggle input { accent-color:#8b7cff; }
+.ta-timeframe-controls { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0 16px; }
+.ta-timeframe-button { min-width:48px; padding:8px 14px; border:1px solid #344154; border-radius:8px; background:#111c2e; color:#cbd5e1; font:inherit; font-size:.88rem; font-weight:600; cursor:pointer; transition:background .15s ease,border-color .15s ease,color .15s ease; }
+.ta-timeframe-button:hover { border-color:#8b7cff; color:#fff; }
+.ta-timeframe-button.is-active { background:#5145a8; border-color:#8b7cff; color:#fff; }
+.ta-timeframe-button:focus-visible { outline:2px solid #a78bfa; outline-offset:3px; }
+.ta-timeframe-button:disabled { opacity:.5; cursor:wait; }
         .ta-table-wrap { width:100%; overflow-x:auto; }
         .ta-table { width:100%; border-collapse:collapse; text-align:left; }
         .ta-table th,.ta-table td { padding:10px 12px; border-bottom:1px solid rgba(148,163,184,.2); white-space:nowrap; }
@@ -263,6 +269,13 @@
 
     <section class="panel stock-section">
         <h2>Historical closing prices</h2>
+        <div id="ta-timeframe-controls" class="ta-timeframe-controls" role="group" aria-label="Chart timeframe">
+            <button type="button" class="ta-timeframe-button is-active" data-ta-timeframe="1D" aria-pressed="true">1D</button>
+            <button type="button" class="ta-timeframe-button" data-ta-timeframe="5D" aria-pressed="false">5D</button>
+            <button type="button" class="ta-timeframe-button" data-ta-timeframe="1M" aria-pressed="false">1M</button>
+            <button type="button" class="ta-timeframe-button" data-ta-timeframe="3M" aria-pressed="false">3M</button>
+            <button type="button" class="ta-timeframe-button" data-ta-timeframe="1Y" aria-pressed="false">1Y</button>
+        </div>
         <div class="ta-chart-wrap">
             <div id="ta-price-chart" class="ta-chart" role="img" aria-label="Historical closing price chart"></div>
         </div>
