@@ -1,6 +1,7 @@
 
 import express from "express";
 import db from "./db.js";
+import { requireAuth } from "./middleware/auth.js";
 
 const router = express.Router();
 
@@ -8,36 +9,6 @@ const MAX_MESSAGE_LENGTH = 4000;
 const MAX_MESSAGES_PER_REQUEST = 100;
 const USER_SEARCH_LIMIT = 30;
 
-function getAuthenticatedUser(req) {
-    if (!req.session?.userId) {
-        return null;
-    }
-
-    return db.prepare(`
-        SELECT id, username, is_suspended
-        FROM users
-        WHERE id = ?
-    `).get(req.session.userId);
-}
-
-function requireChatAuth(req, res, next) {
-    const user = getAuthenticatedUser(req);
-
-    if (!user) {
-        return res.status(401).json({
-            error: "Please log in to use chat."
-        });
-    }
-
-    if (user.is_suspended) {
-        return res.status(403).json({
-            error: "Your account is suspended."
-        });
-    }
-
-    req.chatUser = user;
-    next();
-}
 
 function validId(value) {
     const id = Number(value);
@@ -113,7 +84,7 @@ db.exec(`
         ON chat_conversations(user_one_id, user_two_id);
 `);
 
-router.use(requireChatAuth);
+router.use(requireAuth);
 
 // Search registered users to start a private conversation.
 router.get("/users", (req, res) => {
@@ -130,7 +101,7 @@ router.get("/users", (req, res) => {
         ORDER BY username COLLATE NOCASE
         LIMIT ?
     `).all(
-        req.chatUser.id,
+        req.user.id,
         `%${search.replace(/[\\%_]/g, "\\$&")}%`,
         USER_SEARCH_LIMIT
     );
@@ -140,7 +111,7 @@ router.get("/users", (req, res) => {
 
 // Return all private conversations for the logged-in user.
 router.get("/conversations", (req, res) => {
-    const userId = req.chatUser.id;
+    const userId = req.user.id;
 
     // Ensure both participants have read-state rows, including
     // conversations created before a read-state row was added.
@@ -239,14 +210,14 @@ router.post("/conversations", (req, res) => {
         });
     }
 
-    if (recipient.id === req.chatUser.id) {
+    if (recipient.id === req.user.id) {
         return res.status(400).json({
             error: "You cannot start a conversation with yourself."
         });
     }
 
-    const userOneId = Math.min(req.chatUser.id, recipient.id);
-    const userTwoId = Math.max(req.chatUser.id, recipient.id);
+    const userOneId = Math.min(req.user.id, recipient.id);
+    const userTwoId = Math.max(req.user.id, recipient.id);
 
     const createConversation = db.transaction(() => {
         db.prepare(`
@@ -299,7 +270,7 @@ router.get("/conversations/:id/messages", (req, res) => {
 
     const conversation = getConversationForUser(
         conversationId,
-        req.chatUser.id
+        req.user.id
     );
 
     if (!conversation) {
@@ -338,7 +309,7 @@ router.get("/conversations/:id/messages", (req, res) => {
                     excluded.last_read_message_id
                 ),
                 updated_at = CURRENT_TIMESTAMP
-        `).run(conversationId, req.chatUser.id, latestMessageId);
+        `).run(conversationId, req.user.id, latestMessageId);
     }
 
     res.json({ messages });
@@ -356,7 +327,7 @@ router.post("/conversations/:id/messages", (req, res) => {
 
     const conversation = getConversationForUser(
         conversationId,
-        req.chatUser.id
+        req.user.id
     );
 
     if (!conversation) {
@@ -379,7 +350,7 @@ router.post("/conversations/:id/messages", (req, res) => {
         const result = db.prepare(`
             INSERT INTO chat_messages (conversation_id, sender_id, body)
             VALUES (?, ?, ?)
-        `).run(conversationId, req.chatUser.id, body);
+        `).run(conversationId, req.user.id, body);
 
         db.prepare(`
             UPDATE chat_conversations
@@ -399,7 +370,7 @@ router.post("/conversations/:id/messages", (req, res) => {
                     excluded.last_read_message_id
                 ),
                 updated_at = CURRENT_TIMESTAMP
-        `).run(conversationId, req.chatUser.id, result.lastInsertRowid);
+        `).run(conversationId, req.user.id, result.lastInsertRowid);
 
         return db.prepare(`
             SELECT

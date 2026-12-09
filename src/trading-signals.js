@@ -1,17 +1,9 @@
 import express from "express";
 import db from "./db.js";
+import { requireAuth } from "./middleware/auth.js";
 
 const router = express.Router();
 
-function requireAuth(req, res, next) {
-    if (!req.session?.userId) {
-        return res.status(401).json({
-            error: "Please log in to access trading signals."
-        });
-    }
-
-    next();
-}
 
 function parseJson(value, fallback) {
     try {

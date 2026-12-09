@@ -1,6 +1,7 @@
 
 import express from "express";
 import db from "./db.js";
+import { requireAuth } from "./middleware/auth.js";
 
 const router = express.Router();
 
@@ -85,15 +86,6 @@ createForumTables();
 // AUTHENTICATION AND VALIDATION
 // ------------------------------------------------------------
 
-function requireAuth(req, res, next) {
-    if (!req.session?.userId) {
-        return res.status(401).json({
-            error: "Please log in to perform this action."
-        });
-    }
-
-    next();
-}
 
 function validId(value) {
     if (

@@ -1252,6 +1252,65 @@ test("TaskSpace backend integration and security checks", async (t) => {
 
         assert.equal(result.status, 401);
     });
+
+    await t.test("Suspended users cannot access protected routes", async () => {
+        const testDb = new Database(TEST_DATABASE_PATH);
+
+        try {
+            testDb.prepare(`
+                UPDATE users
+                SET is_suspended = 1
+                WHERE username = ?
+            `).run(usernameA);
+        } finally {
+            testDb.close();
+        }
+
+        try {
+            const result = await request("/api/tasks", {
+                cookie: cookieA
+            });
+
+            assert.equal(result.status, 403);
+            assert.equal(result.data.error, "Your account is suspended.");
+        } finally {
+            const restoreDb = new Database(TEST_DATABASE_PATH);
+
+            try {
+                restoreDb.prepare(`
+                    UPDATE users
+                    SET is_suspended = 0
+                    WHERE username = ?
+                `).run(usernameA);
+            } finally {
+                restoreDb.close();
+            }
+        }
+    });
+    await t.test("Deleted users cannot use an existing session", async () => {
+        const testDb = new Database(TEST_DATABASE_PATH);
+
+        try {
+            const result = testDb.prepare(`
+                DELETE FROM users
+                WHERE username = ?
+            `).run(usernameA);
+
+            assert.equal(result.changes, 1);
+        } finally {
+            testDb.close();
+        }
+
+        const result = await request("/api/tasks", {
+            cookie: cookieA
+        });
+
+        assert.equal(result.status, 401);
+        assert.equal(
+            result.data.error,
+            "Your session is invalid. Please log in again."
+        );
+    });
 });
 
 after(async () => {

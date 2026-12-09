@@ -1,5 +1,6 @@
 import express from "express";
 import db from "./db.js";
+import { requireAuth } from "./middleware/auth.js";
 
 const router = express.Router();
 
@@ -120,15 +121,6 @@ const seedDemoProducts = db.transaction(() => {
 
 seedDemoProducts();
 
-function requireShopAuth(req, res, next) {
-    if (!req.session?.userId) {
-        return res.status(401).json({
-            error: "Please log in to use your shopping cart."
-        });
-    }
-
-    next();
-}
 
 function validPositiveId(value) {
     if (
@@ -215,12 +207,12 @@ router.get("/products", (req, res) => {
 });
 
 // Read the logged-in user's cart.
-router.get("/cart", requireShopAuth, (req, res) => {
+router.get("/cart", requireAuth, (req, res) => {
     res.json({ cart: getCart(req.session.userId) });
 });
 
 // Add a product, or increase its existing quantity.
-router.post("/cart", requireShopAuth, (req, res) => {
+router.post("/cart", requireAuth, (req, res) => {
     const body = req.body ?? {};
     const productId = validPositiveId(String(body.productId ?? ""));
     const quantity = body.quantity === undefined ? 1 : body.quantity;
@@ -285,7 +277,7 @@ router.post("/cart", requireShopAuth, (req, res) => {
 });
 
 // Set a product's quantity.
-router.patch("/cart/:productId", requireShopAuth, (req, res) => {
+router.patch("/cart/:productId", requireAuth, (req, res) => {
     const productId = validPositiveId(req.params.productId);
     const quantity = req.body?.quantity;
 
@@ -312,7 +304,7 @@ router.patch("/cart/:productId", requireShopAuth, (req, res) => {
 });
 
 // Remove a product from the logged-in user's cart.
-router.delete("/cart/:productId", requireShopAuth, (req, res) => {
+router.delete("/cart/:productId", requireAuth, (req, res) => {
     const productId = validPositiveId(req.params.productId);
 
     if (!productId) {
@@ -385,7 +377,7 @@ const createDemoOrder = db.transaction((userId) => {
     };
 });
 
-router.post("/checkout", requireShopAuth, (req, res) => {
+router.post("/checkout", requireAuth, (req, res) => {
     const result = createDemoOrder(req.session.userId);
 
     if (result.error) {
@@ -400,7 +392,7 @@ router.post("/checkout", requireShopAuth, (req, res) => {
 });
 
 // View the logged-in user's order history.
-router.get("/orders", requireShopAuth, (req, res) => {
+router.get("/orders", requireAuth, (req, res) => {
     const orders = db.prepare(`
         SELECT id, status, total_ore, currency, created_at
         FROM shop_orders

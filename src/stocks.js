@@ -1,6 +1,7 @@
 
 import express from "express";
 import db from "./db.js";
+import { requireAuth } from "./middleware/auth.js";
 import YahooFinance from "yahoo-finance2";
 import { calculateMarketBreadth } from "./market-breadth.js";
 import { fetchUsMarketMovers } from "./market-movers-provider.js";
@@ -420,15 +421,6 @@ async function getOptionalBalanceSheet(symbol) {
             sharesOutstanding: null
         };
     }
-}
-function requireAuth(req, res, next) {
-    if (!req.session?.userId) {
-        return res.status(401).json({
-            error: "Please log in to use stock analysis."
-        });
-    }
-
-    next();
 }
 
 function normalizeSymbol(value) {

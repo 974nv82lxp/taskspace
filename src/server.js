@@ -1,3 +1,4 @@
+import { requireAuth } from "./middleware/auth.js";
 import chatRouter from "./chat.js";
 import stockAlertsRouter from "./stock-alerts.js";
 import tradingSignalsRouter from "./trading-signals.js";
@@ -26,6 +27,7 @@ import forumRouter from "./forum.js";
 import forumSocialRouter from "./forum-social.js";
 
 const app = express();
+app.set("trust proxy", 1);
 
 const PORT = Number(process.env.PORT) || 3000;
 const SESSION_SECRET = process.env.SESSION_SECRET;
@@ -102,15 +104,6 @@ function publicUser(user) {
     };
 }
 
-function requireAuth(req, res, next) {
-    if (!req.session?.userId) {
-        return res.status(401).json({
-            error: "Please log in first."
-        });
-    }
-
-    next();
-}
 
 function validUsername(username) {
     return (
@@ -1148,7 +1141,7 @@ app.use("/api/paper-trading", requireAuth, paperTradingRouter);
 app.use("/api/stock-alerts", stockAlertsRouter);
 app.use("/api/trading-signals", tradingSignalsRouter);
 app.use("/api/shop", shopRouter);
-app.use("/api/chat", requireAuth, chatRouter);
+app.use("/api/chat", chatRouter);
 // --------------------------------------------------
 // Not found and error handling
 // --------------------------------------------------
@@ -1207,4 +1200,3 @@ function shutdown() {
 
 process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);
-

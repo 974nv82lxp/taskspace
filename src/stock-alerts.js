@@ -1,5 +1,6 @@
 import express from "express";
 import db from "./db.js";
+import { requireAuth } from "./middleware/auth.js";
 
 const router = express.Router();
 
@@ -59,15 +60,6 @@ db.exec(`
     ON stock_price_alert_events(user_id, triggered_at DESC, id DESC);
 `);
 
-function requireAuth(req, res, next) {
-    if (!req.session?.userId) {
-        return res.status(401).json({
-            error: "Please log in to manage stock price alerts."
-        });
-    }
-
-    next();
-}
 
 function validId(value) {
     if (

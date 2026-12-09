@@ -1,5 +1,6 @@
 import express from "express";
 import db from "./db.js";
+import { requireAuth } from "./middleware/auth.js";
 
 const router = express.Router();
 
@@ -72,15 +73,6 @@ db.exec(`
         ON forum_content_reports(reporter_user_id, created_at DESC);
 `);
 
-function requireAuth(req, res, next) {
-    if (!req.session?.userId) {
-        return res.status(401).json({
-            error: "Please log in to use this forum feature."
-        });
-    }
-
-    next();
-}
 
 function parseId(value) {
     if (typeof value !== "string" || !/^[1-9]\d*$/.test(value)) {
